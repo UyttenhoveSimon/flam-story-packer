@@ -10,7 +10,7 @@ Ajoute tes propres histoires audio **sans DRM** sur une Flam de Lunii par USB, d
 >
 > Projet sans lien avec Lunii.
 
-**État :** pas encore confirmé sur une vraie Flam. Il n'a été testé que sur un dossier qui l'imite. Commence par une seule histoire courte.
+**État :** pas encore confirmé sur une vraie Flam. Il écrit le même format que Lunii.QT, qui marche sur le firmware 2.4.2 selon des utilisateurs, mais [un ticket](https://github.com/o-daneel/Lunii.QT/issues/61) sur la 2.1.5 parle d'histoires sans son. Commence par une seule histoire courte.
 
 ## Installation
 
@@ -30,7 +30,7 @@ Si `flam` est introuvable ensuite, ajoute `~/.cargo/bin` à ton `PATH`.
 
 ## Ouvrir la page web
 
-Branche la Flam, puis lance dans un terminal :
+Branche la Flam et **active la connexion USB dans ses réglages** : sinon, elle ne fait que se recharger et l'ordinateur ne la voit pas. Utilise un câble qui transmet les données. Puis lance dans un terminal :
 
 ```sh
 flam
