@@ -1,38 +1,54 @@
 # flam-story-packer
 
-Ajoute des histoires audio **sans DRM** sur une Flam branchée en USB, depuis une page web locale. macOS uniquement, Flam en firmware 2.x.
+Add your own **DRM-free** audio stories to a Lunii Flam over USB, from a local web page. Runs on Windows, macOS and Linux, in English, French, German and Italian.
 
-## Installation
+[Version française](README.fr.md)
+
+> **Based on [Lunii.QT](https://github.com/o-daneel/Lunii.QT) by o-daneel.** Everything this tool knows about the Flam's story format comes from that project. It also handles Lunii devices, backups and firmware, so have a look at it.
+>
+> Not affiliated with Lunii.
+
+**Status:** not yet confirmed on a real Flam. It has only been tested against a folder that mimics one. Start with one short story.
+
+## Install
+
+Requires a Flam with firmware 2.x, [Rust](https://rustup.rs) and ffmpeg.
+
+| System | Tools |
+| --- | --- |
+| Windows | `winget install Gyan.FFmpeg` |
+| macOS | `brew install ffmpeg` |
+| Debian / Ubuntu | `sudo apt install ffmpeg espeak-ng` |
 
 ```sh
-brew install ffmpeg rust
-cargo install --path .
+cargo install --git https://github.com/UyttenhoveSimon/flam-story-packer
 ```
 
-## Utilisation
+## Use
 
-1. Mettre les histoires dans `~/Histoires`.
-2. Brancher la Flam et lancer `flam`. La page s'ouvre dans le navigateur.
-3. Cliquer sur **Ajouter**, puis sur **Éjecter** avant de débrancher.
+1. Put your stories in the `Histoires` folder of your home directory.
+2. Plug in the Flam and run `flam`. The page opens in your browser.
+3. Click **Add**, then **Eject** before unplugging.
 
-Dans `~/Histoires` :
+In that folder:
 
-- **un dossier** donne une histoire avec un menu, une entrée par fichier (`1 - Le loup.mp3`, `2 - …`) ;
-- **un fichier seul** (MP3, M4A, M4B, WAV…) donne une histoire. Ses chapitres forment le menu et s'enchaînent. Sans chapitres, il est coupé en parties d'environ 10 min au-delà de 30 min ;
-- **la pochette** est `cover.jpg` dans le dossier, une image du même nom que le fichier, ou celle intégrée au fichier audio. Sinon, le titre est affiché ;
-- **un CD audio** : copier ses pistes depuis le Finder dans un dossier.
+- **a folder** becomes one story with a menu, one entry per file (`1 - The wolf.mp3`, `2 - …`);
+- **a single file** (MP3, M4A, M4B, WAV…) becomes one story. Its chapters form the menu and play in sequence. Without chapters, anything over 30 min is cut into parts of about 10 min;
+- **the cover** is `cover.jpg` in the folder, an image with the same name as the file, or the one embedded in the audio. Otherwise the title is shown.
 
-Les titres sont lus par la voix « Thomas » de macOS. Les fichiers protégés (Audible, iTunes `.m4p`) sont refusés.
+Titles are read aloud by the system voice, in the language you pick for each story. On Windows, that language's voice must be installed, or the default one is used.
 
-En ligne de commande : `flam liste`, `flam ajouter <source> [--apercu]`, `flam retirer <titre>`. Voir `flam --help`.
+DRM-protected files (Audible, iTunes `.m4p`) are refused.
 
-## Sécurité
+Command line: `flam list`, `flam add <source> [--dry-run]`, `flam remove <title>`. See `flam --help`.
 
-- L'outil ne retire que les histoires qu'il a lui-même ajoutées.
-- Une histoire n'est inscrite dans la bibliothèque de la Flam qu'une fois entièrement copiée.
-- La page n'est accessible que depuis cet ordinateur.
-- L'application officielle peut supprimer les histoires ajoutées lors d'une synchronisation. Il suffit de les ajouter à nouveau.
+## Safety
 
-## Origine
+- It only removes stories it added itself.
+- A story is only listed in the Flam's library once fully copied.
+- The page can only be reached from your own computer.
+- Syncing with the official app may delete the added stories. Just add them again.
 
-Le format de la Flam vient du travail de [Lunii.QT](https://github.com/o-daneel/Lunii.QT), d'où la licence GPL-3.0. Projet sans lien avec Lunii.
+## License
+
+[GPL-3.0](LICENSE), like Lunii.QT. The bundled DejaVu font has [its own license](assets/DejaVu-LICENSE.txt).
