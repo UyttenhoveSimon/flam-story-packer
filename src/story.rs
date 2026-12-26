@@ -202,13 +202,14 @@ fn graph(count: usize, chain: bool) -> (Vec<u8>, Vec<u8>) {
     links.extend((0..n).map(|i| if single { 1 } else { 2 + 2 * i }));
 
     // (image, ok, accueil, molette, lecture)
-    let mut nodes = vec![(0, if single { play(0) } else { menu(0) }, NONE, false, false)];
+    // Sur la couverture, la molette passe aux autres histoires de la Flam.
+    let mut nodes = vec![(0, if single { play(0) } else { menu(0) }, NONE, true, false)];
     for i in 0..n {
         if single {
             nodes.push((-1, start, start, false, true));
         } else {
             let after = if chain && i + 1 < n { play(i + 1) } else { menu((i + 1) % n) };
-            nodes.push((i + 1, play(i), start, true, false));
+            nodes.push((i + 1, play(i), NONE, true, false));
             nodes.push((-1, after, menu(i), false, true));
         }
     }
@@ -225,7 +226,7 @@ fn graph(count: usize, chain: bool) -> (Vec<u8>, Vec<u8>) {
             ni.extend(value.to_le_bytes());
         }
         // molette, ok, accueil, pause, lecture automatique, réservé
-        for flag in [wheel, !playing, home != NONE, playing, playing, false] {
+        for flag in [wheel, !playing, sound > 0, playing, playing, false] {
             ni.extend(u16::from(flag).to_le_bytes());
         }
     }
@@ -369,10 +370,10 @@ mod tests {
     fn menu_leads_to_each_track_then_the_next() {
         let (ni, li) = graph(2, false);
         assert_eq!(ni.len(), NI_HEADER + 5 * NODE);
-        assert_eq!(node(&ni, &li, 0), (0, 0, 1, -1, vec![0, 1, 0, 0, 0, 0]));
-        assert_eq!(node(&ni, &li, 1), (1, 1, 2, 0, vec![1, 1, 1, 0, 0, 0]));
+        assert_eq!(node(&ni, &li, 0), (0, 0, 1, -1, vec![1, 1, 0, 0, 0, 0]));
+        assert_eq!(node(&ni, &li, 1), (1, 1, 2, -1, vec![1, 1, 1, 0, 0, 0]));
         assert_eq!(node(&ni, &li, 2), (-1, 2, 3, 1, vec![0, 0, 1, 1, 1, 0]));
-        assert_eq!(node(&ni, &li, 3), (2, 3, 4, 0, vec![1, 1, 1, 0, 0, 0]));
+        assert_eq!(node(&ni, &li, 3), (2, 3, 4, -1, vec![1, 1, 1, 0, 0, 0]));
         assert_eq!(node(&ni, &li, 4), (-1, 4, 1, 3, vec![0, 0, 1, 1, 1, 0]));
     }
 
