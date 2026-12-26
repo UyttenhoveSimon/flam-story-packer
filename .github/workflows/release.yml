@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release create "$TAG" --draft --verify-tag --generate-notes
+
+  build:
+    needs: draft
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: flam-windows-x64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: flam-macos-apple-silicon }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: flam-macos-intel }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: flam-linux-x64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: flam-linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: grep -qx "version = \"${TAG#v}\"" Cargo.toml
+      - run: rustup target add "$TARGET"
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: Upload
+        run: |
+          cd "target/$TARGET/release"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp flam.exe "$NAME.exe"
+            gh release upload "$TAG" "$NAME.exe"
+          else
+            tar -czf "$NAME.tar.gz" flam
+            gh release upload "$TAG" "$NAME.tar.gz"
+          fi
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release edit "$TAG" --draft=false
