@@ -38,6 +38,12 @@ for i in 1 2; do
   ffmpeg -nostdin -v error -f lavfi -i "sine=duration=3" "$work/Contes d'été/$i - Histoire $i.wav"
 done
 
+# Une carte presque pleine est refusée, sans laisser de trace.
+dd if=/dev/zero of="$disk/filler" bs=1000000 count=20 2> /dev/null
+"$flam" add "$work/Contes d'été" 2> /dev/null && { echo "carte pleine acceptée"; exit 1; }
+[ -z "$(find "$disk/str" -mindepth 1 ! -name '._*')" ]
+rm "$disk/filler"
+
 # Sans --flam : la détection automatique est testée aussi.
 "$flam" list | grep -qx "$official"
 "$flam" add "$work/Contes d'été"

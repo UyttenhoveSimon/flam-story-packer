@@ -15,6 +15,8 @@ use crate::{msg, system};
 
 /// Auteur inscrit dans nos histoires, pour ne jamais retirer celles des autres.
 const AUTHOR: &str = "flam-story-packer";
+/// Place toujours laissée libre : la Flam écrit aussi sur sa carte (cache, progression).
+const FREE_MARGIN: u64 = 50_000_000;
 const LIBRARY: &str = "etc/library";
 const CACHE: &str = "usr/0/library.cache";
 const LISTS: [&str; 2] = ["list", "list.hidden"];
@@ -40,10 +42,10 @@ impl Flam {
                 let mut found = system::volumes().into_iter().filter(|volume| volume.join(".mdf").is_file());
                 let first = found.next().with_context(|| {
                     msg!(
-                        "aucune Flam trouvée : est-elle branchée et allumée ?",
-                        "no Flam found: is it plugged in and switched on?",
-                        "keine Flam gefunden: ist sie angeschlossen und eingeschaltet?",
-                        "nessuna Flam trovata: è collegata e accesa?"
+                        "aucune Flam trouvée : branche-la et active la connexion USB dans ses réglages",
+                        "no Flam found: plug it in and turn on USB connection in its settings",
+                        "keine Flam gefunden: schließe sie an und aktiviere die USB-Verbindung in ihren Einstellungen",
+                        "nessuna Flam trovata: collegala e attiva la connessione USB nelle sue impostazioni"
                     )
                 })?;
                 ensure!(
@@ -220,6 +222,18 @@ impl Flam {
         ]);
 
         let total: usize = files.iter().map(|(_, data)| data.len()).sum();
+        let free = fs4::available_space(&self.root)?;
+        ensure!(
+            total as u64 + FREE_MARGIN <= free,
+            msg!(
+                "pas assez de place sur la Flam : {} Mo libres, {} Mo nécessaires",
+                "not enough space on the Flam: {} MB free, {} MB needed",
+                "nicht genug Platz auf der Flam: {} MB frei, {} MB nötig",
+                "spazio insufficiente sulla Flam: {} MB liberi, {} MB necessari",
+                free / 1_000_000,
+                (total as u64 + FREE_MARGIN) / 1_000_000
+            )
+        );
         let mut written = 0;
         for (name, data) in files {
             let path = folder.join(name);
