@@ -41,8 +41,8 @@ struct App {
 
 pub fn serve(library: Option<PathBuf>, flam: Option<PathBuf>) -> Result<()> {
     let library = match library {
-        Some(path) => path,
-        None => std::env::home_dir().context("home?")?.join("Histoires"),
+        Some(path) => std::path::absolute(path)?,
+        None => remembered_folder()?,
     };
     fs::create_dir_all(&library).with_context(|| library.display().to_string())?;
     let server = Server::http(("127.0.0.1", PORT)).map_err(|error| {
@@ -106,6 +106,7 @@ impl App {
         match url.as_str() {
             "/api/actualiser" => self.scan()?,
             "/api/dossier" => system::open(&self.library)?,
+            "/api/choisir" => self.choose_folder()?,
             "/api/ajouter" => self.add(&body)?,
             "/api/retirer" => {
                 self.check_idle()?;
@@ -118,6 +119,34 @@ impl App {
             _ => bail!("unknown address"),
         }
         Ok(("application/json", b"{}".to_vec()))
+    }
+
+    fn choose_folder(&mut self) -> Result<()> {
+        self.check_idle()?;
+        let prompt = msg!(
+            "Dossier qui contient tes histoires",
+            "Folder that holds your stories",
+            "Ordner mit deinen Geschichten",
+            "Cartella che contiene le tue storie"
+        );
+        let Some(folder) = system::choose_folder(&prompt)? else { return Ok(()) };
+        // Analyser tout le disque ou tout le dossier personnel serait interminable.
+        ensure!(
+            folder.parent().is_some() && folder != home()?,
+            msg!(
+                "ce dossier est trop vaste : choisis un dossier réservé aux histoires",
+                "this folder is too broad: choose one just for stories",
+                "dieser Ordner ist zu umfangreich: wähle einen nur für Geschichten",
+                "questa cartella è troppo ampia: scegline una solo per le storie"
+            )
+        );
+        let previous = std::mem::replace(&mut self.library, folder);
+        if let Err(error) = self.scan().and_then(|()| remember_folder(&self.library)) {
+            self.library = previous;
+            self.scan()?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn open_flam(&self) -> Result<Flam> {
@@ -253,6 +282,36 @@ impl App {
         });
         Ok(())
     }
+}
+
+fn home() -> Result<PathBuf> {
+    std::env::home_dir().context("home?")
+}
+
+fn settings() -> Result<PathBuf> {
+    Ok(home()?.join(".config/flam/folder"))
+}
+
+fn remember_folder(folder: &Path) -> Result<()> {
+    let settings = settings()?;
+    fs::create_dir_all(settings.parent().expect("chemin complet"))?;
+    let folder = folder.to_str().context("UTF-8 ?")?;
+    fs::write(&settings, folder).with_context(|| settings.display().to_string())
+}
+
+/// Dernier dossier choisi, ou ~/Histoires. Un dossier disparu (disque débranché) n'est pas recréé.
+fn remembered_folder() -> Result<PathBuf> {
+    if let Ok(folder) = fs::read_to_string(settings()?) {
+        let folder = PathBuf::from(folder);
+        if folder.is_dir() {
+            return Ok(folder);
+        }
+        eprintln!(
+            "{}",
+            msg!("{} introuvable", "{} not found", "{} nicht gefunden", "{} non trovata", folder.display())
+        );
+    }
+    Ok(home()?.join("Histoires"))
 }
 
 fn file_name(path: &Path) -> String {

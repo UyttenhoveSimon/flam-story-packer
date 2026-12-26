@@ -18,7 +18,9 @@
   header, nav, li, #job { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   header { justify-content: space-between; }
   .soft { color: var(--soft); font-size: .9rem; }
-  #flam { margin: 4px 0 24px; }
+  #flam { margin: 4px 0 16px; }
+  #library { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 24px; }
+  #path { flex: 1; min-width: 180px; overflow-wrap: anywhere; }
   #flam.on { color: var(--ok); }
   nav { margin-bottom: 16px; }
   button, select, input[type=search] {
@@ -48,13 +50,17 @@
   <header>
     <h1 data-t="heading"></h1>
     <div>
-      <button id="folder" data-t="folder"></button>
       <button id="refresh" data-t="refresh"></button>
       <button id="eject" data-t="eject"></button>
       <select id="lang" aria-label="Language"></select>
     </div>
   </header>
   <p id="flam" class="soft" role="status"></p>
+  <div id="library">
+    <span id="path" class="soft"></span>
+    <button id="folder" data-t="folder"></button>
+    <button id="choose" data-t="choose"></button>
+  </div>
   <nav>
     <button data-filter="all" aria-pressed="true" data-t="all"></button>
     <button data-filter="on" aria-pressed="false" data-t="on"></button>
@@ -69,7 +75,7 @@
   const LANGS = { fr: 'Français', en: 'English', de: 'Deutsch', it: 'Italiano' };
   const TEXT = {
     fr: {
-      heading: 'Histoires', folder: 'Ouvrir le dossier', refresh: 'Actualiser', eject: 'Éjecter',
+      heading: 'Histoires', folder: 'Ouvrir le dossier', choose: 'Changer de dossier', refresh: 'Actualiser', eject: 'Éjecter',
       all: 'Toutes', on: 'Sur la Flam', off: 'Pas dessus', search: 'Chercher un titre',
       connected: 'Flam connectée', add: 'Ajouter', remove: 'Retirer', chain: 'Lire à la suite',
       voice: 'Langue de la voix qui lit les titres', none: 'Aucune histoire ici.',
@@ -81,7 +87,7 @@
       lost: "Elle n'est pas dans le dossier de l'ordinateur : elle sera perdue.",
     },
     en: {
-      heading: 'Stories', folder: 'Open folder', refresh: 'Refresh', eject: 'Eject',
+      heading: 'Stories', folder: 'Open folder', choose: 'Change folder', refresh: 'Refresh', eject: 'Eject',
       all: 'All', on: 'On the Flam', off: 'Not on it', search: 'Search for a title',
       connected: 'Flam connected', add: 'Add', remove: 'Remove', chain: 'Play in sequence',
       voice: 'Language of the voice reading the titles', none: 'No stories here.',
@@ -93,7 +99,7 @@
       lost: 'It is not in the folder on this computer, so it will be lost.',
     },
     de: {
-      heading: 'Geschichten', folder: 'Ordner öffnen', refresh: 'Aktualisieren', eject: 'Auswerfen',
+      heading: 'Geschichten', folder: 'Ordner öffnen', choose: 'Ordner wechseln', refresh: 'Aktualisieren', eject: 'Auswerfen',
       all: 'Alle', on: 'Auf der Flam', off: 'Nicht darauf', search: 'Titel suchen',
       connected: 'Flam verbunden', add: 'Hinzufügen', remove: 'Entfernen', chain: 'Nacheinander abspielen',
       voice: 'Sprache der Stimme, die die Titel vorliest', none: 'Keine Geschichten hier.',
@@ -105,7 +111,7 @@
       lost: 'Sie ist nicht im Ordner auf diesem Computer und geht verloren.',
     },
     it: {
-      heading: 'Storie', folder: 'Apri la cartella', refresh: 'Aggiorna', eject: 'Espelli',
+      heading: 'Storie', folder: 'Apri la cartella', choose: 'Cambia cartella', refresh: 'Aggiorna', eject: 'Espelli',
       all: 'Tutte', on: 'Sulla Flam', off: 'Non presenti', search: 'Cerca un titolo',
       connected: 'Flam collegata', add: 'Aggiungi', remove: 'Rimuovi', chain: 'Riproduci di seguito',
       voice: 'Lingua della voce che legge i titoli', none: 'Nessuna storia qui.',
@@ -208,6 +214,8 @@
   function render() {
     $('#flam').textContent = state.flam ? t('connected') : state.erreurFlam;
     $('#flam').classList.toggle('on', state.flam);
+    $('#path').textContent = state.dossier;
+    $('#choose').disabled = state.tache.active;
     $('#eject').disabled = !state.flam || state.tache.active;
 
     const query = $('#search').value.trim().toLowerCase();
@@ -244,6 +252,7 @@
   }
 
   $('#folder').onclick = () => post('dossier');
+  $('#choose').onclick = () => post('choisir');
   $('#refresh').onclick = () => post('actualiser');
   $('#eject').onclick = () => post('ejecter');
   $('#search').oninput = () => state && render();

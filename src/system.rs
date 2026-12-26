@@ -111,3 +111,40 @@ fn powershell(script: &str, argument: &OsStr, output: Option<(&Path, Lang)>) -> 
     }
     execute(command).map(drop)
 }
+
+/// Sélecteur de dossier du système. `None` si l'utilisateur annule.
+pub fn choose_folder(prompt: &str) -> Result<Option<PathBuf>> {
+    let mut command;
+    if cfg!(windows) {
+        command = Command::new("powershell");
+        let script = "Add-Type -AssemblyName System.Windows.Forms; \
+             [Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+             $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; \
+             $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; \
+             $dialog.Description = $env:FLAM_ARG; \
+             if ($dialog.ShowDialog($owner) -eq 'OK') { $dialog.SelectedPath }";
+        command.args(["-NoProfile", "-STA", "-Command", script]).env("FLAM_ARG", prompt);
+    } else if cfg!(target_os = "macos") {
+        command = Command::new("osascript");
+        command.args(["-e", "on run argv", "-e", "tell me to activate"]);
+        command.args(["-e", "try", "-e", "POSIX path of (choose folder with prompt (item 1 of argv))"]);
+        command.args(["-e", "on error number -128", "-e", "\"\"", "-e", "end try", "-e", "end run", prompt]);
+    } else {
+        // zenity renvoie 1 quand on annule.
+        command = Command::new("sh");
+        let script = "command -v zenity > /dev/null || { echo 'zenity ?' >&2; exit 2; }; \
+             zenity --file-selection --directory --title \"$1\" || [ $? -eq 1 ]";
+        command.args(["-c", script, "sh", prompt]);
+    }
+    let output = execute(command).with_context(|| {
+        msg!(
+            "sélecteur de dossier indisponible : lance « flam web <dossier> »",
+            "no folder picker available: run “flam web <folder>”",
+            "keine Ordnerauswahl verfügbar: starte „flam web <Ordner>“",
+            "selettore di cartelle non disponibile: avvia «flam web <cartella>»"
+        )
+    })?;
+    let path = String::from_utf8(output.stdout)?;
+    let path = path.trim_end_matches(['\r', '\n']);
+    Ok((!path.is_empty()).then(|| PathBuf::from(path)))
+}
