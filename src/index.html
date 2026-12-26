@@ -2,6 +2,7 @@
 <html lang="fr">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/flam.svg" type="image/svg+xml">
 <title>Histoires de la Flam</title>
 <style>
   :root {
@@ -16,6 +17,7 @@
   main { max-width: 820px; margin: auto; padding: 32px 16px 120px; }
   h1 { font-size: 1.7rem; margin: 0; }
   header, nav, li, #job { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  #brand { display: flex; align-items: center; gap: 14px; }
   header { justify-content: space-between; }
   .soft { color: var(--soft); font-size: .9rem; }
   #flam { margin: 4px 0 16px; }
@@ -48,7 +50,7 @@
 </style>
 <main>
   <header>
-    <h1 data-t="heading"></h1>
+    <div id="brand"><img src="/flam.svg" alt="" width="44"><h1 data-t="heading"></h1></div>
     <div>
       <button id="refresh" data-t="refresh"></button>
       <button id="eject" data-t="eject"></button>

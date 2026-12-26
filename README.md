@@ -1,5 +1,7 @@
 # flam-story-packer
 
+<img src="assets/flam.svg" alt="Drawing of a Flam" width="150" align="right">
+
 Add your own **DRM-free** audio stories to a Lunii Flam over USB, from a local web page. Runs on Windows, macOS and Linux, in English, French, German and Italian.
 
 [Version française](README.fr.md)

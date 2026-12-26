@@ -96,6 +96,7 @@ impl App {
         if !post {
             return match url.as_str() {
                 "/" => Ok(("text/html; charset=utf-8", include_bytes!("index.html").to_vec())),
+                "/flam.svg" => Ok(("image/svg+xml", include_bytes!("../assets/flam.svg").to_vec())),
                 "/api/etat" => Ok(("application/json", self.state().to_string().into_bytes())),
                 _ => Ok(("image/jpeg", self.cover(&url)?)),
             };
