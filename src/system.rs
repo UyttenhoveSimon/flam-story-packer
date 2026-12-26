@@ -1,0 +1,113 @@
+//! Tout ce qui dépend du système : voix, disques USB, ouverture de fichiers.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+
+use crate::audio::{execute, run};
+use crate::lang::Lang;
+use crate::msg;
+
+/// Emplacements où un disque USB peut apparaître.
+pub fn volumes() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return ('D'..='Z').map(|letter| PathBuf::from(format!("{letter}:\\"))).collect();
+    }
+    if cfg!(target_os = "macos") {
+        return children(Path::new("/Volumes"));
+    }
+    // Selon la distribution : /media/DISQUE, /media/NOM/DISQUE ou /run/media/NOM/DISQUE.
+    let mut volumes = children(Path::new("/mnt"));
+    for base in ["/media", "/run/media"] {
+        for folder in children(Path::new(base)) {
+            volumes.extend(children(&folder));
+            volumes.push(folder);
+        }
+    }
+    volumes
+}
+
+fn children(folder: &Path) -> Vec<PathBuf> {
+    folder.read_dir().into_iter().flatten().filter_map(|entry| Some(entry.ok()?.path())).collect()
+}
+
+pub fn eject(volume: &Path) -> Result<()> {
+    if cfg!(windows) {
+        let script = "$ErrorActionPreference = 'Stop'; \
+             (New-Object -ComObject Shell.Application).Namespace(17)\
+             .ParseName($env:FLAM_ARG.TrimEnd('\\')).InvokeVerb('Eject'); Start-Sleep 3";
+        powershell(script, volume.as_os_str(), None)?;
+        if volume.join(".mdf").exists() {
+            bail!(msg!(
+                "Windows n'a pas éjecté la Flam : utilise l'icône de la barre des tâches",
+                "Windows did not eject the Flam: use the taskbar icon",
+                "Windows hat die Flam nicht ausgeworfen: benutze das Symbol in der Taskleiste",
+                "Windows non ha espulso la Flam: usa l'icona nella barra delle applicazioni"
+            ));
+        }
+        return Ok(());
+    }
+    if cfg!(target_os = "macos") {
+        return run("diskutil", [OsStr::new("eject"), volume.as_os_str()]).map(drop);
+    }
+    run("gio", [OsStr::new("mount"), OsStr::new("--unmount"), volume.as_os_str()]).map(drop).with_context(
+        || {
+            msg!(
+                "éjection impossible : utilise le gestionnaire de fichiers",
+                "cannot eject: use your file manager",
+                "Auswerfen nicht möglich: benutze den Dateimanager",
+                "espulsione impossibile: usa il gestore di file"
+            )
+        },
+    )
+}
+
+/// Ouvre un dossier ou une adresse web avec l'application par défaut.
+pub fn open(target: impl AsRef<OsStr>) -> Result<()> {
+    if cfg!(windows) {
+        // explorer renvoie un code d'erreur même quand tout va bien.
+        Command::new("explorer").arg(target).status()?;
+        return Ok(());
+    }
+    run(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }, [target]).map(drop)
+}
+
+/// Enregistre le texte lu par la voix du système dans la langue demandée.
+pub fn speak(text: &str, lang: Lang, destination: &Path) -> Result<()> {
+    let output = destination.as_os_str();
+    if cfg!(windows) {
+        let script = "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Speech; \
+             $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+             $match = $voice.GetInstalledVoices() | \
+             Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like ($env:FLAM_LANG + '*') } | \
+             Select-Object -First 1; \
+             if ($match) { $voice.SelectVoice($match.VoiceInfo.Name) }; \
+             $voice.SetOutputToWaveFile($env:FLAM_OUT); $voice.Speak($env:FLAM_ARG); $voice.Dispose()";
+        return powershell(script, OsStr::new(text), Some((destination, lang)));
+    }
+    let (program, options) = if cfg!(target_os = "macos") {
+        let voice = match lang {
+            Lang::Fr => "Thomas",
+            Lang::En => "Samantha",
+            Lang::De => "Anna",
+            Lang::It => "Alice",
+        };
+        ("say", ["-v", voice, "-o"])
+    } else {
+        ("espeak-ng", ["-v", lang.code(), "-w"])
+    };
+    let options = options.map(OsStr::new).into_iter();
+    run(program, options.chain([output, OsStr::new("--"), OsStr::new(text)])).map(drop)
+}
+
+/// Les valeurs passent par l'environnement : aucun titre ne peut être pris pour du code.
+fn powershell(script: &str, argument: &OsStr, output: Option<(&Path, Lang)>) -> Result<()> {
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", script]).env("FLAM_ARG", argument);
+    if let Some((path, lang)) = output {
+        command.env("FLAM_OUT", path).env("FLAM_LANG", lang.code());
+    }
+    execute(command).map(drop)
+}

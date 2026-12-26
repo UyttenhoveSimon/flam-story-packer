@@ -10,10 +10,11 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use crate::audio;
 use crate::flam::{Flam, story_id};
+use crate::lang::Lang;
 use crate::screen;
 use crate::story::{Story, is_audio, parallel};
+use crate::{msg, system};
 
 const PORT: u16 = 3526;
 
@@ -41,17 +42,28 @@ struct App {
 pub fn serve(library: Option<PathBuf>, flam: Option<PathBuf>) -> Result<()> {
     let library = match library {
         Some(path) => path,
-        None => std::env::home_dir().context("dossier personnel introuvable")?.join("Histoires"),
+        None => std::env::home_dir().context("home?")?.join("Histoires"),
     };
     fs::create_dir_all(&library).with_context(|| library.display().to_string())?;
-    let server = Server::http(("127.0.0.1", PORT))
-        .map_err(|error| anyhow::anyhow!("port {PORT} indisponible (flam déjà lancé ?) : {error}"))?;
+    let server = Server::http(("127.0.0.1", PORT)).map_err(|error| {
+        anyhow::anyhow!(msg!(
+            "port {PORT} indisponible, flam est-il déjà lancé ? ({error})",
+            "port {PORT} is taken, is flam already running? ({error})",
+            "Port {PORT} ist belegt, läuft flam schon? ({error})",
+            "porta {PORT} occupata, flam è già in esecuzione? ({error})"
+        ))
+    })?;
     let mut app = App { library, flam, items: Vec::new(), job: Arc::default() };
     app.scan()?;
 
     let url = format!("http://localhost:{PORT}");
-    println!("Interface : {url}\nHistoires : {}\nCtrl+C pour quitter.", app.library.display());
-    let _ = audio::run("open", [&url]);
+    println!(
+        "{url}
+{}
+Ctrl+C",
+        app.library.display()
+    );
+    let _ = system::open(&url);
     for mut request in server.incoming_requests() {
         let (status, kind, body) = match app.handle(&mut request) {
             Ok((kind, body)) => (200, kind, body),
@@ -70,11 +82,17 @@ impl App {
             request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
         };
         let local = ["localhost", "127.0.0.1"].map(|host| format!("{host}:{PORT}"));
-        ensure!(header("Host").is_some_and(|h| local.iter().any(|l| l == h)), "hôte refusé");
+        ensure!(header("Host").is_some_and(|h| local.iter().any(|l| l == h)), "forbidden host");
         let post = *request.method() == Method::Post;
-        ensure!(!post || header("X-Flam").is_some(), "requête refusée");
+        ensure!(!post || header("X-Flam").is_some(), "forbidden request");
 
+        let lang = header("X-Lang").and_then(Lang::parse).filter(|lang| *lang != Lang::current());
         let url = request.url().to_owned();
+        if let Some(lang) = lang {
+            // Les erreurs de lecture sont rédigées pendant l'analyse du dossier.
+            lang.set_current();
+            self.scan()?;
+        }
         if !post {
             return match url.as_str() {
                 "/" => Ok(("text/html; charset=utf-8", include_bytes!("index.html").to_vec())),
@@ -87,17 +105,17 @@ impl App {
         let body: Value = serde_json::from_str(&body)?;
         match url.as_str() {
             "/api/actualiser" => self.scan()?,
-            "/api/dossier" => drop(audio::run("open", [&self.library])?),
+            "/api/dossier" => system::open(&self.library)?,
             "/api/ajouter" => self.add(&body)?,
             "/api/retirer" => {
                 self.check_idle()?;
-                self.open_flam()?.remove(body["id"].as_str().context("id manquant")?)?;
+                self.open_flam()?.remove(body["id"].as_str().context("missing id")?)?;
             }
             "/api/ejecter" => {
                 self.check_idle()?;
                 self.open_flam()?.eject()?;
             }
-            _ => bail!("adresse inconnue"),
+            _ => bail!("unknown address"),
         }
         Ok(("application/json", b"{}".to_vec()))
     }
@@ -107,7 +125,15 @@ impl App {
     }
 
     fn check_idle(&self) -> Result<()> {
-        ensure!(!self.job.lock().unwrap().running, "un ajout est en cours");
+        ensure!(
+            !self.job.lock().unwrap().running,
+            msg!(
+                "un ajout est en cours",
+                "a story is being added",
+                "eine Geschichte wird gerade hinzugefügt",
+                "è in corso un'aggiunta"
+            )
+        );
         Ok(())
     }
 
@@ -119,7 +145,7 @@ impl App {
         paths.sort_by_cached_key(|p| file_name(p).to_lowercase());
         self.items = parallel(&paths, |path| Item {
             name: file_name(path),
-            story: Story::from_path(path, None, false),
+            story: Story::from_path(path, None, false, Lang::current()),
         });
         Ok(())
     }
@@ -140,9 +166,9 @@ impl App {
                         on_flam.remove(position);
                     }
                     json!({
-                        "id": id, "titre": story.title, "detail": story.summary(),
+                        "id": id, "titre": story.title, "pistes": story.track_count(), "minutes": story.minutes(),
                         "source": item.name, "surFlam": position.is_some(), "retirable": true,
-                        "menu": story.has_menu() && !story.chain,
+                        "menu": story.track_count() > 1 && !story.chain,
                         "pochette": story.cover.is_some().then(|| format!("/pochette/{index}")),
                     })
                 }
@@ -153,19 +179,14 @@ impl App {
             });
         }
         stories.extend(on_flam.into_iter().map(|entry| {
-            let detail = if entry.ours {
-                "Absente de l'ordinateur"
-            } else {
-                "Histoire officielle ou d'une autre appli"
-            };
             json!({
-                "id": entry.id, "titre": entry.title, "detail": detail,
+                "id": entry.id, "titre": entry.title,
                 "surFlam": true, "retirable": entry.ours,
             })
         }));
         let job = self.job.lock().unwrap().clone();
         json!({
-            "dossier": self.library, "flam": flam_error.is_none(), "erreurFlam": flam_error,
+            "langue": Lang::current().code(), "dossier": self.library, "flam": flam_error.is_none(), "erreurFlam": flam_error,
             "histoires": stories,
             "tache": {
                 "active": job.running, "message": job.message,
@@ -177,34 +198,55 @@ impl App {
     fn cover(&self, url: &str) -> Result<Vec<u8>> {
         // Le nom après « ? » ne sert qu'à distinguer les images dans le cache du navigateur.
         let url = url.split('?').next().unwrap_or_default();
-        let index: usize = url.strip_prefix("/pochette/").context("adresse inconnue")?.parse()?;
+        let index: usize = url.strip_prefix("/pochette/").context("unknown address")?.parse()?;
         let story = self.items.get(index).and_then(|item| item.story.as_ref().ok());
-        screen::preview(story.and_then(|s| s.cover.as_deref()).context("pas de pochette")?)
+        screen::preview(story.and_then(|s| s.cover.as_deref()).context("no cover")?)
     }
 
     fn add(&self, body: &Value) -> Result<()> {
         self.check_idle()?;
         let item = self.items.iter().find(|item| body["source"] == *item.name);
-        let story = item.and_then(|item| item.story.as_ref().ok());
-        let mut story = story.context("histoire introuvable : actualise la liste")?.clone();
-        story.chain |= body["enchainer"] == true;
+        let path = self.library.join(&item.context("unknown story")?.name);
+        let voice = body["voix"].as_str().and_then(Lang::parse).unwrap_or_else(Lang::current);
+        let story = Story::from_path(&path, None, body["enchainer"] == true, voice)?;
         let flam = self.open_flam()?;
         flam.check_absent(&story.title)?;
 
         let set = |job: &Mutex<Job>, value| *job.lock().unwrap() = value;
-        let converting = format!("Conversion de « {} »…", story.title);
+        let converting = msg!(
+            "Conversion de « {} »…",
+            "Converting “{}”…",
+            "„{}“ wird konvertiert…",
+            "Conversione di «{}»…",
+            story.title
+        );
         set(&self.job, Job { running: true, message: converting, ..Job::default() });
         let job = Arc::clone(&self.job);
         thread::spawn(move || {
             let copy = || {
                 let rendered = story.render()?;
                 flam.add(&story.title, &rendered, |done, total| {
-                    let message = format!("Copie de « {} »…", story.title);
+                    let message = msg!(
+                        "Copie de « {} »…",
+                        "Copying “{}”…",
+                        "„{}“ wird kopiert…",
+                        "Copia di «{}»…",
+                        story.title
+                    );
                     set(&job, Job { running: true, message, percent: done * 100 / total, failed: false });
                 })
             };
             let (message, failed) = match copy() {
-                Ok(()) => (format!("« {} » est sur la Flam.", story.title), false),
+                Ok(()) => (
+                    msg!(
+                        "« {} » est sur la Flam.",
+                        "“{}” is on the Flam.",
+                        "„{}“ ist auf der Flam.",
+                        "«{}» è sulla Flam.",
+                        story.title
+                    ),
+                    false,
+                ),
                 Err(error) => (format!("{error:#}"), true),
             };
             set(&job, Job { message, failed, ..Job::default() });

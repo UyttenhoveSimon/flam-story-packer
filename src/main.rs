@@ -1,7 +1,9 @@
 mod audio;
 mod flam;
+mod lang;
 mod screen;
 mod story;
+mod system;
 mod web;
 
 use std::io::Write;
@@ -11,75 +13,94 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use flam::{Flam, story_id};
+use lang::Lang;
 use story::Story;
 
-/// Gère les histoires d'une Flam branchée en USB. Sans commande, ouvre l'interface web.
+/// Manage the stories of a Flam plugged in over USB. Opens the web interface by default.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
-    /// Emplacement de la Flam (détecté automatiquement par défaut)
-    #[arg(long, global = true, value_name = "DOSSIER")]
+    /// Where the Flam is mounted (found automatically by default)
+    #[arg(long, global = true, value_name = "FOLDER")]
     flam: Option<PathBuf>,
+    /// Language of messages and spoken titles (system language by default)
+    #[arg(long, global = true)]
+    lang: Option<Lang>,
     #[command(subcommand)]
     command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Ouvre l'interface web (par défaut)
+    /// Open the web interface (default)
     Web {
-        /// Dossier des histoires de l'ordinateur (par défaut : ~/Histoires)
-        dossier: Option<PathBuf>,
+        /// Folder holding your stories (default: ~/Histoires)
+        folder: Option<PathBuf>,
     },
-    /// Liste les histoires présentes sur la Flam
-    Liste,
-    /// Ajoute un dossier (un fichier = une histoire) ou un livre audio
-    Ajouter {
+    /// List the stories on the Flam
+    #[command(alias = "liste")]
+    List,
+    /// Add a folder (one file = one story) or an audiobook
+    #[command(alias = "ajouter")]
+    Add {
         source: PathBuf,
-        /// Titre affiché (par défaut : nom du dossier ou titre du fichier)
+        /// Displayed title (default: folder name or title of the file)
         #[arg(long)]
-        titre: Option<String>,
-        /// Lit les fichiers d'un dossier à la suite, comme des chapitres
+        title: Option<String>,
+        /// Play the files of a folder one after the other, like chapters
         #[arg(long)]
-        enchainer: bool,
-        /// Montre ce qui serait ajouté, sans rien écrire
+        chain: bool,
+        /// Show what would be added without writing anything
         #[arg(long)]
-        apercu: bool,
+        dry_run: bool,
     },
-    /// Retire une histoire ajoutée par cet outil
-    Retirer { titre: String },
+    /// Remove a story added by this tool
+    #[command(alias = "retirer")]
+    Remove { title: String },
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    let system = || sys_locale::get_locale().and_then(|locale| Lang::parse(&locale));
+    let lang = cli.lang.or_else(system).unwrap_or(Lang::En);
+    lang.set_current();
+
     let open = || Flam::open(cli.flam.as_deref());
-    match cli.command.unwrap_or(Command::Web { dossier: None }) {
-        Command::Web { dossier } => web::serve(dossier, cli.flam)?,
-        Command::Liste => {
+    match cli.command.unwrap_or(Command::Web { folder: None }) {
+        Command::Web { folder } => web::serve(folder, cli.flam)?,
+        Command::List => {
             for entry in open()?.stories()? {
-                let mark = if entry.ours { " (ajoutée)" } else { "" };
+                let mark = if entry.ours { " *" } else { "" };
                 println!("{}{mark}", entry.title);
             }
         }
-        Command::Ajouter { source, titre, enchainer, apercu } => {
-            let story = Story::from_path(&source, titre, enchainer)?;
+        Command::Add { source, title, chain, dry_run } => {
+            let story = Story::from_path(&source, title, chain, lang)?;
             println!("{story}");
-            if !apercu {
+            if !dry_run {
                 // Tout vérifier avant la conversion, qui peut être longue.
                 let flam = open()?;
                 flam.check_absent(&story.title)?;
-                println!("Conversion…");
+                println!("{}", msg!("Conversion…", "Converting…", "Konvertierung…", "Conversione…"));
                 flam.add(&story.title, &story.render()?, |done, total| {
-                    print!("\rCopie : {:.1} / {:.1} Mo", done as f64 / 1e6, total as f64 / 1e6);
+                    print!("\r{:.1} / {:.1} MB", done as f64 / 1e6, total as f64 / 1e6);
                     let _ = std::io::stdout().flush();
                 })?;
                 println!();
-                println!("« {} » ajoutée. Éjecte la Flam avant de la débrancher.", story.title);
+                println!(
+                    "{}",
+                    msg!(
+                        "Ajoutée. Éjecte la Flam avant de la débrancher.",
+                        "Added. Eject the Flam before unplugging it.",
+                        "Hinzugefügt. Wirf die Flam aus, bevor du sie abziehst.",
+                        "Aggiunta. Espelli la Flam prima di scollegarla.",
+                    )
+                );
             }
         }
-        Command::Retirer { titre } => {
-            open()?.remove(&story_id(&titre))?;
-            println!("« {titre} » retirée.");
+        Command::Remove { title } => {
+            open()?.remove(&story_id(&title))?;
+            println!("{}", msg!("Retirée.", "Removed.", "Entfernt.", "Rimossa."));
         }
     }
     Ok(())

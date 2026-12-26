@@ -21,7 +21,7 @@
   #flam { margin: 4px 0 24px; }
   #flam.on { color: var(--ok); }
   nav { margin-bottom: 16px; }
-  button, input[type=search] {
+  button, select, input[type=search] {
     font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line);
     border-radius: 8px; padding: 8px 14px;
   }
@@ -46,25 +46,82 @@
 </style>
 <main>
   <header>
-    <h1>Histoires</h1>
+    <h1 data-t="heading"></h1>
     <div>
-      <button id="folder">Ouvrir le dossier</button>
-      <button id="refresh">Actualiser</button>
-      <button id="eject">Éjecter</button>
+      <button id="folder" data-t="folder"></button>
+      <button id="refresh" data-t="refresh"></button>
+      <button id="eject" data-t="eject"></button>
+      <select id="lang" aria-label="Language"></select>
     </div>
   </header>
-  <p id="flam" class="soft" role="status">Chargement…</p>
+  <p id="flam" class="soft" role="status"></p>
   <nav>
-    <button data-filter="all" aria-pressed="true">Toutes</button>
-    <button data-filter="on" aria-pressed="false">Sur la Flam</button>
-    <button data-filter="off" aria-pressed="false">Pas dessus</button>
-    <input type="search" id="search" placeholder="Chercher un titre" aria-label="Chercher un titre">
+    <button data-filter="all" aria-pressed="true" data-t="all"></button>
+    <button data-filter="on" aria-pressed="false" data-t="on"></button>
+    <button data-filter="off" aria-pressed="false" data-t="off"></button>
+    <input type="search" id="search">
   </nav>
   <ul id="list"></ul>
 </main>
 <div id="job" role="status" hidden><span></span><progress max="100"></progress></div>
 <script>
   const $ = (selector) => document.querySelector(selector);
+  const LANGS = { fr: 'Français', en: 'English', de: 'Deutsch', it: 'Italiano' };
+  const TEXT = {
+    fr: {
+      heading: 'Histoires', folder: 'Ouvrir le dossier', refresh: 'Actualiser', eject: 'Éjecter',
+      all: 'Toutes', on: 'Sur la Flam', off: 'Pas dessus', search: 'Chercher un titre',
+      connected: 'Flam connectée', add: 'Ajouter', remove: 'Retirer', chain: 'Lire à la suite',
+      voice: 'Langue de la voix qui lit les titres', none: 'Aucune histoire ici.',
+      official: "Histoire officielle ou d'une autre appli", flamOnly: "Absente de l'ordinateur",
+      offline: 'flam ne répond plus : relance-le dans le terminal.',
+      size: (n, min) => `${n > 1 ? n + ' pistes, ' : ''}${min} min`,
+      empty: (folder) => `Dépose tes histoires dans ${folder}, puis actualise.`,
+      confirm: (title) => `Retirer « ${title} » de la Flam ?`,
+      lost: "Elle n'est pas dans le dossier de l'ordinateur : elle sera perdue.",
+    },
+    en: {
+      heading: 'Stories', folder: 'Open folder', refresh: 'Refresh', eject: 'Eject',
+      all: 'All', on: 'On the Flam', off: 'Not on it', search: 'Search for a title',
+      connected: 'Flam connected', add: 'Add', remove: 'Remove', chain: 'Play in sequence',
+      voice: 'Language of the voice reading the titles', none: 'No stories here.',
+      official: 'Official story, or from another app', flamOnly: 'Not on this computer',
+      offline: 'flam has stopped responding: start it again in the terminal.',
+      size: (n, min) => `${n > 1 ? n + ' tracks, ' : ''}${min} min`,
+      empty: (folder) => `Put your stories in ${folder}, then refresh.`,
+      confirm: (title) => `Remove “${title}” from the Flam?`,
+      lost: 'It is not in the folder on this computer, so it will be lost.',
+    },
+    de: {
+      heading: 'Geschichten', folder: 'Ordner öffnen', refresh: 'Aktualisieren', eject: 'Auswerfen',
+      all: 'Alle', on: 'Auf der Flam', off: 'Nicht darauf', search: 'Titel suchen',
+      connected: 'Flam verbunden', add: 'Hinzufügen', remove: 'Entfernen', chain: 'Nacheinander abspielen',
+      voice: 'Sprache der Stimme, die die Titel vorliest', none: 'Keine Geschichten hier.',
+      official: 'Offizielle Geschichte oder aus einer anderen App', flamOnly: 'Nicht auf diesem Computer',
+      offline: 'flam antwortet nicht mehr: starte es im Terminal neu.',
+      size: (n, min) => `${n > 1 ? n + ' Titel, ' : ''}${min} Min.`,
+      empty: (folder) => `Lege deine Geschichten in ${folder} ab und aktualisiere.`,
+      confirm: (title) => `„${title}“ von der Flam entfernen?`,
+      lost: 'Sie ist nicht im Ordner auf diesem Computer und geht verloren.',
+    },
+    it: {
+      heading: 'Storie', folder: 'Apri la cartella', refresh: 'Aggiorna', eject: 'Espelli',
+      all: 'Tutte', on: 'Sulla Flam', off: 'Non presenti', search: 'Cerca un titolo',
+      connected: 'Flam collegata', add: 'Aggiungi', remove: 'Rimuovi', chain: 'Riproduci di seguito',
+      voice: 'Lingua della voce che legge i titoli', none: 'Nessuna storia qui.',
+      official: "Storia ufficiale o di un'altra app", flamOnly: 'Non presente sul computer',
+      offline: 'flam non risponde più: riavvialo nel terminale.',
+      size: (n, min) => `${n > 1 ? n + ' tracce, ' : ''}${min} min`,
+      empty: (folder) => `Metti le tue storie in ${folder}, poi aggiorna.`,
+      confirm: (title) => `Rimuovere «${title}» dalla Flam?`,
+      lost: 'Non è nella cartella del computer: andrà persa.',
+    },
+  };
+  const language = () => {
+    const wanted = localStorage.getItem('lang') || navigator.language.slice(0, 2);
+    return wanted in LANGS ? wanted : 'en';
+  };
+  const t = (key) => TEXT[language()][key];
   let state = null, filter = 'all', notice = null, last = '';
 
   function el(tag, className, text) {
@@ -74,14 +131,20 @@
     return node;
   }
 
+  function langSelect(value) {
+    const select = el('select', '');
+    for (const [code, name] of Object.entries(LANGS)) select.add(new Option(name, code, false, code === value));
+    return select;
+  }
+
   async function post(action, body = {}) {
     notice = null;
     try {
       const response = await fetch('/api/' + action, {
-        method: 'POST', headers: { 'X-Flam': '1' }, body: JSON.stringify(body),
+        method: 'POST', headers: { 'X-Flam': '1', 'X-Lang': language() }, body: JSON.stringify(body),
       });
       if (!response.ok) notice = await response.text();
-    } catch { notice = 'flam ne répond plus : relance-le dans le terminal.'; }
+    } catch { notice = t('offline'); }
     await load();
   }
 
@@ -95,20 +158,21 @@
     } else {
       item.append(el('div', 'cover', [...story.titre][0]?.toUpperCase()));
     }
+    const detail = story.source ? t('size')(story.pistes, story.minutes) : t(story.retirable ? 'flamOnly' : 'official');
     const text = el('div', 'text');
     text.append(el('div', 'title', story.titre));
-    text.append(el('div', story.erreur ? 'error' : 'soft', story.erreur || story.detail));
+    text.append(el('div', story.erreur ? 'error' : 'soft', story.erreur || detail));
     item.append(text);
 
     const busy = !state.flam || state.tache.active;
     if (story.surFlam) {
-      item.append(el('span', 'on-flam', '✓ Sur la Flam'));
+      item.append(el('span', 'on-flam', '✓ ' + t('on')));
       if (story.retirable) {
-        const button = el('button', '', 'Retirer');
+        const button = el('button', '', t('remove'));
         button.disabled = busy;
         button.onclick = () => {
-          const warning = story.source ? '' : "\nElle n'est pas dans le dossier de l'ordinateur : elle sera perdue.";
-          if (confirm(`Retirer « ${story.titre} » de la Flam ?${warning}`)) post('retirer', { id: story.id });
+          const warning = story.source ? '' : '\n' + t('lost');
+          if (confirm(t('confirm')(story.titre) + warning)) post('retirer', { id: story.id });
         };
         item.append(button);
       }
@@ -118,27 +182,39 @@
         const label = el('label', 'soft');
         chain = el('input', '');
         chain.type = 'checkbox';
-        label.append(chain, ' Lire à la suite');
+        label.append(chain, ' ' + t('chain'));
         item.append(label);
       }
-      const button = el('button', 'add', 'Ajouter');
+      const voice = langSelect(language());
+      voice.title = t('voice');
+      voice.setAttribute('aria-label', t('voice'));
+      item.append(voice);
+      const button = el('button', 'add', t('add'));
       button.disabled = busy;
-      button.onclick = () => post('ajouter', { source: story.source, enchainer: !!chain?.checked });
+      button.onclick = () => post('ajouter', { source: story.source, enchainer: !!chain?.checked, voix: voice.value });
       item.append(button);
     }
     return item;
   }
 
+  function translate() {
+    document.documentElement.lang = language();
+    document.title = t('heading') + ' · Flam';
+    document.querySelectorAll('[data-t]').forEach((node) => { node.textContent = t(node.dataset.t); });
+    $('#search').placeholder = t('search');
+    $('#search').setAttribute('aria-label', t('search'));
+  }
+
   function render() {
-    $('#flam').textContent = state.flam ? 'Flam connectée' : state.erreurFlam;
+    $('#flam').textContent = state.flam ? t('connected') : state.erreurFlam;
     $('#flam').classList.toggle('on', state.flam);
     $('#eject').disabled = !state.flam || state.tache.active;
 
     const query = $('#search').value.trim().toLowerCase();
     const shown = state.histoires.filter((s) =>
       (filter === 'all' || s.surFlam === (filter === 'on')) && s.titre.toLowerCase().includes(query));
-    const empty = state.histoires.length ? 'Aucune histoire ici.'
-      : `Dépose tes histoires dans ${state.dossier}, puis actualise.`;
+    const empty = state.histoires.length ? t('none')
+      : t('empty')(state.dossier);
     $('#list').replaceChildren(...(shown.length ? shown.map(row) : [el('p', 'soft', empty)]));
 
     const { active, message, pourcent, echec } = state.tache;
@@ -152,10 +228,10 @@
 
   async function load() {
     try {
-      state = await (await fetch('/api/etat')).json();
+      state = await (await fetch('/api/etat', { headers: { 'X-Lang': language() } })).json();
     } catch {
       if (!state) return;
-      notice = 'flam ne répond plus : relance-le dans le terminal.';
+      notice = t('offline');
     }
     // Ne redessiner qu'en cas de changement, pour garder cases cochées et focus.
     const current = JSON.stringify([state, notice]);
@@ -178,6 +254,14 @@
       if (state) render();
     };
   });
+  $('#lang').replaceChildren(...langSelect(language()).options);
+  $('#lang').value = language();
+  $('#lang').onchange = async (event) => {
+    localStorage.setItem('lang', event.target.value);
+    translate();
+    await load();
+  };
+  translate();
   poll();
 </script>
 </html>

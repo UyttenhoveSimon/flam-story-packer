@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 
 use crate::audio::{self, Source};
-use crate::screen;
+use crate::lang::Lang;
+use crate::{msg, screen};
 
 const AUDIO: [&str; 15] = [
     "mp3", "m4a", "m4b", "mp4", "wav", "aif", "aiff", "aifc", "flac", "ogg", "opus",
@@ -37,6 +38,8 @@ pub struct Story {
     pub chain: bool,
     /// Fichier long coupé à intervalles réguliers, à recaler sur les silences.
     split: bool,
+    /// Langue de la voix et des titres générés.
+    lang: Lang,
 }
 
 /// Contenu d'une histoire, avant chiffrement pour une Flam donnée.
@@ -49,8 +52,18 @@ pub struct Rendered {
 }
 
 impl Story {
-    pub fn from_path(path: &Path, title: Option<String>, chain: bool) -> Result<Self> {
-        let path = path.canonicalize().with_context(|| path.display().to_string())?;
+    pub fn from_path(path: &Path, title: Option<String>, chain: bool, lang: Lang) -> Result<Self> {
+        let path = std::path::absolute(path)?;
+        ensure!(
+            path.exists(),
+            msg!(
+                "{} n'existe pas",
+                "{} does not exist",
+                "{} existiert nicht",
+                "{} non esiste",
+                path.display()
+            )
+        );
         let folder = path.is_dir();
         let mut files = Vec::new();
         if folder {
@@ -59,7 +72,16 @@ impl Story {
         } else {
             files.push(path.clone());
         }
-        ensure!(!files.is_empty(), "aucun fichier audio dans {}", path.display());
+        ensure!(
+            !files.is_empty(),
+            msg!(
+                "aucun fichier audio dans {}",
+                "no audio file in {}",
+                "keine Audiodatei in {}",
+                "nessun file audio in {}",
+                path.display()
+            )
+        );
         let sources = files.iter().map(|f| audio::probe(f)).collect::<Result<Vec<_>>>()?;
 
         let default_title = || match &sources[0].title {
@@ -68,16 +90,24 @@ impl Story {
             _ => clean_name(&path),
         };
         let title = title.unwrap_or_else(default_title).trim().to_owned();
-        ensure!(!title.is_empty(), "titre vide : utilise --titre");
+        ensure!(
+            !title.is_empty(),
+            msg!(
+                "titre vide : utilise --title",
+                "empty title: use --title",
+                "leerer Titel: benutze --title",
+                "titolo vuoto: usa --title"
+            )
+        );
         let cover = find_cover(&path, folder).or_else(|| sources[0].has_cover.then(|| files[0].clone()));
         let chain = chain || sources.len() == 1;
         let split = sources.len() == 1 && sources[0].chapters.len() < 2 && sources[0].duration > LONG;
         let tracks = if split {
-            split_track(&sources[0].path, sources[0].duration, &[])
+            split_track(&sources[0].path, sources[0].duration, &[], lang)
         } else {
-            make_tracks(sources)
+            make_tracks(sources, lang)
         };
-        Ok(Self { title, tracks, cover, chain, split })
+        Ok(Self { title, tracks, cover, chain, split, lang })
     }
 
     pub fn render(&self) -> Result<Rendered> {
@@ -86,7 +116,7 @@ impl Story {
         if self.split {
             // Décoder tout le fichier est long : on ne le fait qu'au moment d'ajouter.
             let path = &tracks[0].path;
-            tracks = split_track(path, tracks[tracks.len() - 1].end, &audio::silences(path)?);
+            tracks = split_track(path, tracks[tracks.len() - 1].end, &audio::silences(path)?, self.lang);
         }
         let (nodes, links) = graph(tracks.len(), self.chain);
 
@@ -101,23 +131,19 @@ impl Story {
             jobs.push(Job::Encode(track));
         }
         let sounds = parallel(&jobs, |job| match job {
-            Job::Speak(text) => audio::speak(text),
+            Job::Speak(text) => audio::speak(text, self.lang),
             Job::Encode(track) => audio::encode(&track.path, track.start, track.end),
         });
         let sounds = sounds.into_iter().collect::<Result<_>>()?;
         Ok(Rendered { nodes, links, images, sounds, thumbnail })
     }
 
-    pub fn summary(&self) -> String {
-        let minutes = (self.tracks.iter().map(|t| t.end - t.start).sum::<f64>() / 60.0).ceil();
-        match self.tracks.len() {
-            1 => format!("{minutes} min"),
-            n => format!("{n} pistes, {minutes} min"),
-        }
+    pub fn track_count(&self) -> usize {
+        self.tracks.len()
     }
 
-    pub fn has_menu(&self) -> bool {
-        self.tracks.len() > 1
+    pub fn minutes(&self) -> f64 {
+        (self.tracks.iter().map(|t| t.end - t.start).sum::<f64>() / 60.0).ceil()
     }
 }
 
@@ -210,12 +236,19 @@ fn graph(count: usize, chain: bool) -> (Vec<u8>, Vec<u8>) {
 const NI_HEADER: usize = 512;
 const NODE: usize = 44;
 
-fn make_tracks(mut sources: Vec<Source>) -> Vec<Track> {
+fn make_tracks(mut sources: Vec<Source>, lang: Lang) -> Vec<Track> {
     if sources.len() == 1 && sources[0].chapters.len() > 1 {
         let Source { path, chapters, .. } = sources.remove(0);
         return chapters
             .into_iter()
-            .map(|(title, start, end)| Track { title, path: path.clone(), start, end })
+            .enumerate()
+            .map(|(i, (title, start, end))| {
+                let number = i + 1;
+                let unnamed = || {
+                    msg!(lang => "Chapitre {number}", "Chapter {number}", "Kapitel {number}", "Capitolo {number}")
+                };
+                Track { title: title.unwrap_or_else(unnamed), path: path.clone(), start, end }
+            })
             .collect();
     }
     // Des titres absents ou répétés ne permettent pas de choisir au menu.
@@ -232,14 +265,14 @@ fn make_tracks(mut sources: Vec<Source>) -> Vec<Track> {
         .collect()
 }
 
-fn split_track(path: &Path, duration: f64, silences: &[f64]) -> Vec<Track> {
+fn split_track(path: &Path, duration: f64, silences: &[f64], lang: Lang) -> Vec<Track> {
     let mut bounds = vec![0.0];
     bounds.extend(cut_points(duration, silences));
     bounds.push(duration);
     let parts = bounds.windows(2).enumerate();
     parts
         .map(|(i, part)| Track {
-            title: format!("Partie {}", i + 1),
+            title: msg!(lang => "Partie {}", "Part {}", "Teil {}", "Parte {}", i + 1),
             path: path.to_owned(),
             start: part[0],
             end: part[1],
@@ -366,5 +399,25 @@ mod tests {
         let mut files = ["10.mp3", "2.mp3", "É1.mp3"].map(PathBuf::from);
         files.sort_by_cached_key(|f| natural_key(f));
         assert_eq!(files[0], Path::new("2.mp3"));
+    }
+
+    /// Passe par ffmpeg et la voix du système, avec un titre piégeux.
+    #[test]
+    fn renders_with_real_tools() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["1 - L'été $(x) & “co”.wav", "2 - Zwei.wav"] {
+            let mut args =
+                ["-v", "error", "-f", "lavfi", "-i", "sine=duration=2"].map(PathBuf::from).to_vec();
+            args.push(folder.path().join(name));
+            audio::run("ffmpeg", args).unwrap();
+        }
+        let story = Story::from_path(folder.path(), Some("Contes".into()), false, Lang::Fr).unwrap();
+        assert_eq!(story.tracks[0].title, "L'été $(x) & “co”");
+        let rendered = story.render().unwrap();
+        assert_eq!((rendered.images.len(), rendered.sounds.len()), (3, 5));
+        for sound in rendered.sounds {
+            assert_eq!((sound[0], sound[1] & 0xE0), (0xFF, 0xE0), "pas un MP3");
+            assert!(sound.len() > 2000);
+        }
     }
 }

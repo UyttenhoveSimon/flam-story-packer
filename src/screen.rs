@@ -3,15 +3,16 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use anyhow::{Context, Result, ensure};
 
 use crate::audio::run;
+use crate::msg;
 
 pub const WIDTH: usize = 320;
 pub const HEIGHT: usize = 240;
 const THUMBNAIL: usize = 104;
-const FONT: &str = "/System/Library/Fonts/Supplemental/Arial Bold.ttf";
+const FONT: &[u8] = include_bytes!("../assets/DejaVuSans-Bold.ttf");
 
 /// Écran et vignette de couverture, depuis une image ou à défaut le titre.
 pub fn cover(image: Option<&Path>, title: &str) -> Result<(Vec<u8>, Vec<u8>)> {
@@ -62,16 +63,25 @@ fn scale(image: &Path, width: usize, height: usize, format: &str) -> Result<Vec<
     let after =
         ["-map", "0:v:0", "-frames:v", "1", "-vf", &filter, "-pix_fmt", format, "-f", "rawvideo", "-"];
     let pixels = run("ffmpeg", before.into_iter().chain([image.as_os_str()]).chain(after.map(OsStr::new)))
-        .with_context(|| format!("image {}", image.display()))?
+        .with_context(|| image.display().to_string())?
         .stdout;
     let depth = if format == "gray" { 1 } else { 2 };
-    ensure!(pixels.len() == width * height * depth, "image illisible : {}", image.display());
+    ensure!(
+        pixels.len() == width * height * depth,
+        msg!(
+            "image illisible : {}",
+            "unreadable image: {}",
+            "Bild nicht lesbar: {}",
+            "immagine illeggibile: {}",
+            image.display()
+        )
+    );
     Ok(pixels)
 }
 
 /// Texte blanc centré sur fond noir, aussi grand que possible.
 fn draw_text(text: &str, width: usize, height: usize) -> Result<Vec<u8>> {
-    let font = FontVec::try_from_vec(std::fs::read(FONT).with_context(|| FONT.to_owned())?)?;
+    let font = FontRef::try_from_slice(FONT)?;
     let room = width as f32 * 0.92;
     let mut size = height as f32 / 5.0;
     let (lines, font) = loop {

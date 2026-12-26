@@ -2,7 +2,6 @@
 //!
 //! Format d'après Lunii.QT (GPL-3.0) : https://github.com/o-daneel/Lunii.QT
 
-use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use uuid::Uuid;
 
 use crate::story::Rendered;
+use crate::{msg, system};
 
 /// Auteur inscrit dans nos histoires, pour ne jamais retirer celles des autres.
 const AUTHOR: &str = "flam-story-packer";
@@ -37,25 +37,66 @@ impl Flam {
         let root = match path {
             Some(path) => path.to_owned(),
             None => {
-                let mut found = fs::read_dir("/Volumes")?
-                    .filter_map(|entry| Some(entry.ok()?.path()))
-                    .filter(|volume| volume.join(".mdf").is_file());
-                let first = found.next().context("aucune Flam trouvée : est-elle branchée et allumée ?")?;
-                ensure!(found.next().is_none(), "plusieurs Flam branchées : précise --flam");
+                let mut found = system::volumes().into_iter().filter(|volume| volume.join(".mdf").is_file());
+                let first = found.next().with_context(|| {
+                    msg!(
+                        "aucune Flam trouvée : est-elle branchée et allumée ?",
+                        "no Flam found: is it plugged in and switched on?",
+                        "keine Flam gefunden: ist sie angeschlossen und eingeschaltet?",
+                        "nessuna Flam trovata: è collegata e accesa?"
+                    )
+                })?;
+                ensure!(
+                    found.next().is_none(),
+                    msg!(
+                        "plusieurs Flam branchées : précise --flam",
+                        "several Flams plugged in: use --flam",
+                        "mehrere Flams angeschlossen: benutze --flam",
+                        "più Flam collegate: usa --flam"
+                    )
+                );
                 first
             }
         };
-        let mdf = fs::read(root.join(".mdf")).context("ce n'est pas une Flam (.mdf illisible)")?;
-        ensure!(mdf.len() >= 0x6E, "fichier .mdf incomplet");
+        let mdf = fs::read(root.join(".mdf")).with_context(|| {
+            msg!(
+                "ce n'est pas une Flam (.mdf illisible)",
+                "not a Flam (unreadable .mdf)",
+                "keine Flam (.mdf nicht lesbar)",
+                "non è una Flam (.mdf illeggibile)"
+            )
+        })?;
+        ensure!(
+            mdf.len() >= 0x6E,
+            msg!(
+                "fichier .mdf incomplet",
+                ".mdf file is incomplete",
+                ".mdf-Datei ist unvollständig",
+                "file .mdf incompleto"
+            )
+        );
 
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_matches('\0').to_owned();
         let versions = text(&mdf[2..50]);
         let version = versions.lines().next().unwrap_or_default().trim_start_matches("main: ");
-        ensure!(version.starts_with("2."), "firmware {version} non pris en charge : il faut une version 2.x");
+        ensure!(
+            version.starts_with("2."),
+            msg!(
+                "firmware {version} non pris en charge : il faut une version 2.x",
+                "firmware {version} is not supported: version 2.x is required",
+                "Firmware {version} wird nicht unterstützt: Version 2.x ist nötig",
+                "firmware {version} non supportato: serve una versione 2.x"
+            )
+        );
         let serial = text(&mdf[50..74]).to_lowercase();
         ensure!(
             serial.len() >= 8 && serial.bytes().all(|b| b.is_ascii_hexdigit()),
-            "numéro de série illisible"
+            msg!(
+                "numéro de série illisible",
+                "unreadable serial number",
+                "Seriennummer nicht lesbar",
+                "numero di serie illeggibile"
+            )
         );
         Ok(Self {
             root,
@@ -85,7 +126,12 @@ impl Flam {
         let id = story_id(title);
         for list in LISTS {
             if self.read_list(list)?.contains(&id) {
-                bail!("« {title} » est déjà sur la Flam : retire-la d'abord, ou choisis un autre --titre");
+                bail!(msg!(
+                    "« {title} » est déjà sur la Flam : retire-la d'abord",
+                    "“{title}” is already on the Flam: remove it first",
+                    "„{title}“ ist schon auf der Flam: entferne sie zuerst",
+                    "«{title}» è già sulla Flam: prima rimuovila"
+                ));
             }
         }
         Ok(())
@@ -100,7 +146,12 @@ impl Flam {
         remove_dir(&folder)?;
         if let Err(error) = self.write_story(&folder, title, story, progress) {
             let _ = remove_dir(&folder);
-            return Err(error.context("copie interrompue, la bibliothèque de la Flam est inchangée"));
+            return Err(error.context(msg!(
+                "copie interrompue, la bibliothèque de la Flam est inchangée",
+                "copy interrupted, the Flam library is unchanged",
+                "Kopie abgebrochen, die Bibliothek der Flam ist unverändert",
+                "copia interrotta, la libreria della Flam è invariata"
+            )));
         }
         // La liste vient en dernier : l'histoire n'apparaît qu'une fois complète.
         let mut list = self.read_list("list")?;
@@ -109,10 +160,26 @@ impl Flam {
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
-        ensure!(Uuid::parse_str(id).is_ok(), "identifiant invalide");
+        ensure!(
+            Uuid::parse_str(id).is_ok(),
+            msg!(
+                "identifiant invalide",
+                "invalid identifier",
+                "ungültige Kennung",
+                "identificatore non valido"
+            )
+        );
         let folder = self.folder(id);
         let info = fs::read_to_string(folder.join("info")).unwrap_or_default();
-        ensure!(info.lines().last() == Some(AUTHOR), "cette histoire n'a pas été ajoutée par cet outil");
+        ensure!(
+            info.lines().last() == Some(AUTHOR),
+            msg!(
+                "cette histoire n'a pas été ajoutée par cet outil",
+                "this story was not added by this tool",
+                "diese Geschichte wurde nicht mit diesem Programm hinzugefügt",
+                "questa storia non è stata aggiunta da questo strumento"
+            )
+        );
         for name in LISTS {
             let list = self.read_list(name)?;
             if list.iter().any(|other| other == id) {
@@ -124,7 +191,7 @@ impl Flam {
     }
 
     pub fn eject(&self) -> Result<()> {
-        crate::audio::run("diskutil", [OsStr::new("eject"), self.root.as_os_str()]).map(drop)
+        system::eject(&self.root)
     }
 
     fn write_story(
@@ -189,7 +256,12 @@ impl Flam {
         match fs::read_to_string(self.root.join(LIBRARY).join(name)) {
             Ok(text) => Ok(text.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect()),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(error).context("liste des histoires illisible"),
+            Err(error) => Err(error).context(msg!(
+                "liste des histoires illisible",
+                "unreadable story list",
+                "Liste der Geschichten nicht lesbar",
+                "elenco delle storie illeggibile"
+            )),
         }
     }
 
