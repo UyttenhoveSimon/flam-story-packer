@@ -24,13 +24,35 @@ Il faut une Flam en firmware 2.x, [Rust](https://rustup.rs) et ffmpeg.
 cargo install --git https://github.com/UyttenhoveSimon/flam-story-packer
 ```
 
-## Utilisation
+Si `flam` est introuvable ensuite, ajoute `~/.cargo/bin` à ton `PATH`.
 
-1. Mets tes histoires dans le dossier `Histoires` de ton dossier personnel.
-2. Branche la Flam et lance `flam`. La page s'ouvre dans le navigateur.
-3. Clique sur **Ajouter**, puis sur **Éjecter** avant de débrancher.
+## Ouvrir la page web
 
-Dans ce dossier :
+Branche la Flam, puis lance dans un terminal :
+
+```sh
+flam
+```
+
+La page s'ouvre dans le navigateur. Sinon, va sur <http://localhost:3526>. Garde le terminal ouvert pendant l'utilisation, et fais Ctrl+C pour quitter.
+
+Clique ensuite sur **Ajouter** à côté d'une histoire, puis sur **Éjecter** avant de débrancher la Flam.
+
+## Tes histoires
+
+Elles vont dans le dossier `Histoires` de ton dossier personnel. Clique sur **Changer de dossier** dans la page pour en choisir un autre : ton choix est mémorisé. Par exemple :
+
+```text
+Histoires/
+├── Contes du soir/     # une histoire, avec un menu de 3 contes
+│   ├── cover.jpg
+│   ├── 1 - Le loup.mp3
+│   ├── 2 - La petite poule.mp3
+│   └── 3 - La lune.m4a
+├── Le grand livre.m4b  # une histoire, avec ses chapitres en menu
+├── Le dragon.mp3       # une histoire
+└── Le dragon.jpg       # sa pochette
+```
 
 - **un dossier** donne une histoire avec un menu, une entrée par fichier (`1 - Le loup.mp3`, `2 - …`) ;
 - **un fichier seul** (MP3, M4A, M4B, WAV…) donne une histoire. Ses chapitres forment le menu et s'enchaînent. Sans chapitres, il est coupé en parties d'environ 10 min au-delà de 30 min ;

@@ -12,7 +12,7 @@ Add your own **DRM-free** audio stories to a Lunii Flam over USB, from a local w
 
 ## Install
 
-Requires a Flam with firmware 2.x, [Rust](https://rustup.rs) and ffmpeg.
+You need a Flam with firmware 2.x, [Rust](https://rustup.rs) and ffmpeg.
 
 | System | Tools |
 | --- | --- |
@@ -24,13 +24,35 @@ Requires a Flam with firmware 2.x, [Rust](https://rustup.rs) and ffmpeg.
 cargo install --git https://github.com/UyttenhoveSimon/flam-story-packer
 ```
 
-## Use
+If `flam` is not found afterwards, add `~/.cargo/bin` to your `PATH`.
 
-1. Put your stories in the `Histoires` folder of your home directory.
-2. Plug in the Flam and run `flam`. The page opens in your browser.
-3. Click **Add**, then **Eject** before unplugging.
+## Open the web page
 
-In that folder:
+Plug in the Flam, then run this in a terminal:
+
+```sh
+flam
+```
+
+The page opens in your browser. If it does not, go to <http://localhost:3526>. Keep the terminal open while you use it, and press Ctrl+C to quit.
+
+Then click **Add** next to a story, and **Eject** before unplugging the Flam.
+
+## Your stories
+
+They go in the `Histoires` folder of your home directory. Click **Change folder** in the page to pick another one: your choice is remembered. For example:
+
+```text
+Histoires/
+├── Bedtime tales/    # one story, with a menu of 3 tales
+│   ├── cover.jpg
+│   ├── 1 - The wolf.mp3
+│   ├── 2 - The little hen.mp3
+│   └── 3 - The moon.m4a
+├── The big book.m4b  # one story, with its chapters as a menu
+├── The dragon.mp3    # one story
+└── The dragon.jpg    # its cover
+```
 
 - **a folder** becomes one story with a menu, one entry per file (`1 - The wolf.mp3`, `2 - …`);
 - **a single file** (MP3, M4A, M4B, WAV…) becomes one story. Its chapters form the menu and play in sequence. Without chapters, anything over 30 min is cut into parts of about 10 min;
