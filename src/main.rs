@@ -2,6 +2,7 @@ mod audio;
 mod flam;
 mod screen;
 mod story;
+mod web;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use clap::{Parser, Subcommand};
 use flam::{Flam, story_id};
 use story::Story;
 
-/// Gère les histoires d'une Flam branchée en USB.
+/// Gère les histoires d'une Flam branchée en USB. Sans commande, ouvre l'interface web.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -20,11 +21,16 @@ struct Cli {
     #[arg(long, global = true, value_name = "DOSSIER")]
     flam: Option<PathBuf>,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Ouvre l'interface web (par défaut)
+    Web {
+        /// Dossier des histoires de l'ordinateur (par défaut : ~/Histoires)
+        dossier: Option<PathBuf>,
+    },
     /// Liste les histoires présentes sur la Flam
     Liste,
     /// Ajoute un dossier (un fichier = une histoire) ou un livre audio
@@ -47,7 +53,8 @@ enum Command {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let open = || Flam::open(cli.flam.as_deref());
-    match cli.command {
+    match cli.command.unwrap_or(Command::Web { dossier: None }) {
+        Command::Web { dossier } => web::serve(dossier, cli.flam)?,
         Command::Liste => {
             for entry in open()?.stories()? {
                 let mark = if entry.ours { " (ajoutée)" } else { "" };
