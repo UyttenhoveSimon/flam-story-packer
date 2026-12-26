@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+# Jamais de contenu acheté dans le dépôt
+/packs/
+/histoires/
+*.zip
+*.mp3
+*.m4a
+*.m4b
+*.wav
+*.aif
+*.aiff
+*.flac
+*.ogg
+*.opus
