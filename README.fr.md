@@ -6,11 +6,11 @@ Ajoute tes propres histoires audio **sans DRM** sur une Flam de Lunii par USB, d
 
 [English version](README.md)
 
-> **Basé sur [Lunii.QT](https://github.com/o-daneel/Lunii.QT) d'o-daneel.** Tout ce que cet outil sait du format des histoires de la Flam vient de ce projet. Il gère aussi les Lunii, les sauvegardes et le firmware : va le voir.
+> **Basé sur [Lunii.QT](https://github.com/o-daneel/Lunii.QT) d'o-daneel et [flam-player](https://github.com/scarlaty/flam-player) de scarlaty**, avec des découvertes de [flam-re](https://github.com/Yariminal/flam-re) de Yariminal. Va les voir : ils font bien plus.
 >
 > Projet sans lien avec Lunii.
 
-**État :** pas encore confirmé sur une vraie Flam. Il écrit le même format que Lunii.QT, qui marche sur le firmware 2.4.2 selon des utilisateurs, mais [un ticket](https://github.com/o-daneel/Lunii.QT/issues/61) sur la 2.1.5 parle d'histoires sans son. Commence par une seule histoire courte.
+**État :** les histoires se lisent sur une vraie Flam en firmware 2.4.2, avec leur menu de chapitres. Les autres versions 2.x n'ont pas été testées, et la reprise d'un chapitre demande encore des essais. Commence par une seule histoire courte. [Fonctionnement et essais (en anglais)](docs/flam-format.md).
 
 ## Installation
 
@@ -39,6 +39,16 @@ flam
 La page s'ouvre dans le navigateur. Sinon, va sur <http://localhost:3526>. Garde le terminal ouvert pendant l'utilisation, et fais Ctrl+C pour quitter.
 
 Clique ensuite sur **Ajouter** à côté d'une histoire, puis sur **Éjecter** avant de débrancher la Flam.
+
+## Sur la Flam
+
+Ouvre l'histoire : son titre est lu, puis le menu des chapitres apparaît.
+
+- **Tourne la molette** pour choisir un chapitre, **appuie dessus** pour l'écouter.
+- **Appuie encore** pour mettre en pause ou continuer.
+- **Retour** ramène au menu, puis à la bibliothèque. Rechoisir le même chapitre le reprend où tu l'as arrêté.
+
+Si une histoire ne démarre pas, éteins puis rallume la Flam. Si ça ne suffit pas, voir [comment trouver ce qui bloque (en anglais)](docs/flam-format.md#finding-out-what-went-wrong).
 
 ## Tes histoires
 
@@ -71,9 +81,9 @@ En ligne de commande : `flam list`, `flam add <source> [--dry-run]`, `flam remov
 - L'outil ne retire que les histoires qu'il a lui-même ajoutées.
 - Une histoire n'est inscrite dans la bibliothèque de la Flam qu'une fois entièrement copiée.
 - La page n'est accessible que depuis ton ordinateur.
-- Certaines histoires officielles récentes (format `.lsf`) ont un titre chiffré. L'outil le cherche dans le catalogue public de Lunii et en garde une copie. Il n'envoie rien sur ta Flam ni tes histoires, et ne déchiffre rien.
+- Les histoires officielles ont un titre chiffré. L'outil le cherche dans le catalogue public de Lunii et en garde une copie. Il n'envoie rien sur ta Flam ni tes histoires, et ne déchiffre pas les histoires officielles.
 - Une synchronisation avec l'application officielle peut supprimer les histoires ajoutées. Il suffit de les remettre.
 
 ## Licence
 
-[GPL-3.0](LICENSE), comme Lunii.QT. La police DejaVu incluse a [sa propre licence](assets/DejaVu-LICENSE.txt).
+[GPL-3.0](LICENSE), comme Lunii.QT et flam-player, dont des modules Lua sont inclus ([détails](engine/NOTICE.md)). La police DejaVu incluse a [sa propre licence](assets/DejaVu-LICENSE.txt).
