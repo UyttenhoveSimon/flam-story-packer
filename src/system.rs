@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
@@ -50,20 +51,24 @@ pub fn eject(volume: &Path) -> Result<()> {
         return Ok(());
     }
     if cfg!(target_os = "macos") {
-        let Err(error) = run("diskutil", [OsStr::new("eject"), volume.as_os_str()]) else {
-            return Ok(());
-        };
-        // Spotlight bloque souvent diskutil ; le Finder, lui, obtient l'éjection après quelques secondes.
-        let script = "on run argv\nwith timeout of 20 seconds\n\
+        // Spotlight bloque souvent diskutil pendant qu'il indexe ; le Finder s'en sort parfois mieux.
+        let script = "on run argv\nwith timeout of 5 seconds\n\
              tell application \"Finder\" to eject disk (item 1 of argv)\nend timeout\nend run";
         let name = volume.file_name().context("volume ?")?;
-        let _ = run("osascript", [OsStr::new("-e"), OsStr::new(script), name]);
-        for _ in 0..40 {
+        let start = Instant::now();
+        let error = loop {
+            let Err(error) = run("diskutil", [OsStr::new("eject"), volume.as_os_str()]) else {
+                return Ok(());
+            };
+            let _ = run("osascript", [OsStr::new("-e"), OsStr::new(script), name]);
+            std::thread::sleep(Duration::from_secs(2));
             if !volume.join(".mdf").exists() {
                 return Ok(());
             }
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        }
+            if start.elapsed() > Duration::from_secs(45) {
+                break error;
+            }
+        };
         return Err(error);
     }
     run("gio", [OsStr::new("mount"), OsStr::new("--unmount"), volume.as_os_str()]).map(drop).with_context(
