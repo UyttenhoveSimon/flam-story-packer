@@ -18,6 +18,7 @@ use crate::{catalog, msg, system};
 /// Place toujours laissée libre : la Flam écrit aussi sur sa carte (cache, progression).
 const FREE_MARGIN: u64 = 50_000_000;
 const LIBRARY: &str = "etc/library";
+const PROGRESS: &str = "usr/0";
 const CACHE: &str = "usr/0/library.cache";
 const LISTS: [&str; 2] = ["list", "list.hidden"];
 
@@ -211,7 +212,13 @@ impl Flam {
                 self.write_list(name, &kept)?;
             }
         }
-        remove_dir(&folder)
+        remove_dir(&folder)?;
+        // Sans sa progression, l'histoire repart du début si on la remet.
+        let progress = self.root.join(PROGRESS);
+        for extension in ["save", "prog"] {
+            remove_file(&progress.join(format!("{id}.{extension}")))?;
+        }
+        remove_dir(&progress.join(id))
     }
 
     pub fn eject(&self) -> Result<()> {
@@ -295,10 +302,7 @@ impl Flam {
         fs::rename(&temporary, library.join(name))?;
         remove_sidecar(&library.join(name))?;
         // La Flam reconstruit ce cache à partir des listes.
-        match fs::remove_file(self.root.join(CACHE)) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        }
+        remove_file(&self.root.join(CACHE))
     }
 }
 
@@ -331,6 +335,13 @@ fn remove_sidecar(path: &Path) -> Result<()> {
     name.push(path.file_name().expect("chemin complet"));
     match fs::remove_file(path.with_file_name(name)) {
         Err(error) if cfg!(target_os = "macos") && error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+fn remove_file(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
 }
@@ -389,8 +400,15 @@ mod tests {
 
         assert!(flam.remove(OFFICIAL).is_err());
         assert!(flam.remove("../..").is_err());
+        let progress = device.path().join(PROGRESS);
+        fs::create_dir_all(progress.join(&entries[1].id)).unwrap();
+        for name in [&entries[1].id, OFFICIAL] {
+            fs::write(progress.join(format!("{name}.save")), "").unwrap();
+        }
         flam.remove(&entries[1].id).unwrap();
         assert!(!folder.exists());
+        let left: Vec<_> = progress.read_dir().unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, [format!("{OFFICIAL}.save").as_str()]);
         let list = fs::read_to_string(device.path().join(LIBRARY).join("list")).unwrap();
         assert_eq!(list, format!("{OFFICIAL}\n"));
     }
