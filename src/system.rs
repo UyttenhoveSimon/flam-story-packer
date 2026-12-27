@@ -50,7 +50,21 @@ pub fn eject(volume: &Path) -> Result<()> {
         return Ok(());
     }
     if cfg!(target_os = "macos") {
-        return run("diskutil", [OsStr::new("eject"), volume.as_os_str()]).map(drop);
+        let Err(error) = run("diskutil", [OsStr::new("eject"), volume.as_os_str()]) else {
+            return Ok(());
+        };
+        // Spotlight bloque souvent diskutil ; le Finder, lui, obtient l'éjection après quelques secondes.
+        let script = "on run argv\nwith timeout of 20 seconds\n\
+             tell application \"Finder\" to eject disk (item 1 of argv)\nend timeout\nend run";
+        let name = volume.file_name().context("volume ?")?;
+        let _ = run("osascript", [OsStr::new("-e"), OsStr::new(script), name]);
+        for _ in 0..40 {
+            if !volume.join(".mdf").exists() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        return Err(error);
     }
     run("gio", [OsStr::new("mount"), OsStr::new("--unmount"), volume.as_os_str()]).map(drop).with_context(
         || {
