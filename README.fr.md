@@ -71,6 +71,7 @@ En ligne de commande : `flam list`, `flam add <source> [--dry-run]`, `flam remov
 - L'outil ne retire que les histoires qu'il a lui-même ajoutées.
 - Une histoire n'est inscrite dans la bibliothèque de la Flam qu'une fois entièrement copiée.
 - La page n'est accessible que depuis ton ordinateur.
+- Certaines histoires officielles récentes (format `.lsf`) ont un titre chiffré. L'outil le cherche dans le catalogue public de Lunii et en garde une copie. Il n'envoie rien sur ta Flam ni tes histoires, et ne déchiffre rien.
 - Une synchronisation avec l'application officielle peut supprimer les histoires ajoutées. Il suffit de les remettre.
 
 ## Licence

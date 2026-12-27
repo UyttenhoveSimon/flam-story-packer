@@ -1,4 +1,5 @@
 mod audio;
+mod catalog;
 mod flam;
 mod lang;
 mod screen;

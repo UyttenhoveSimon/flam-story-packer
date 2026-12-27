@@ -12,7 +12,7 @@ use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::story::Rendered;
-use crate::{msg, system};
+use crate::{catalog, msg, system};
 
 /// Auteur inscrit dans nos histoires, pour ne jamais retirer celles des autres.
 const AUTHOR: &str = "flam-story-packer";
@@ -118,13 +118,15 @@ impl Flam {
                     title: match str::from_utf8(&info) {
                         Ok(info) => info.lines().next().filter(|t| !t.is_empty()).unwrap_or(&id).to_owned(),
                         // Les histoires officielles récentes ont une fiche chiffrée.
-                        Err(_) => msg!(
-                            "Histoire officielle au titre chiffré ({})",
-                            "Official story with an encrypted title ({})",
-                            "Offizielle Geschichte mit verschlüsseltem Titel ({})",
-                            "Storia ufficiale con titolo cifrato ({})",
-                            &id[..id.len().min(8)]
-                        ),
+                        Err(_) => catalog::title(&id).unwrap_or_else(|| {
+                            msg!(
+                                "Histoire officielle au titre chiffré ({})",
+                                "Official story with an encrypted title ({})",
+                                "Offizielle Geschichte mit verschlüsseltem Titel ({})",
+                                "Storia ufficiale con titolo cifrato ({})",
+                                &id[..id.len().min(8)]
+                            )
+                        }),
                     },
                     ours: str::from_utf8(&info).is_ok_and(|info| info.lines().last() == Some(AUTHOR)),
                     id,

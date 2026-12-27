@@ -71,6 +71,7 @@ Command line: `flam list`, `flam add <source> [--dry-run]`, `flam remove <title>
 - It only removes stories it added itself.
 - A story is only listed in the Flam's library once fully copied.
 - The page can only be reached from your own computer.
+- Some recent official stories (`.lsf` format) have an encrypted title. The tool looks it up in Lunii's public catalogue and keeps a copy. It sends nothing about your Flam or your stories, and does not decrypt anything.
 - Syncing with the official app may delete the added stories. Just add them again.
 
 ## License
