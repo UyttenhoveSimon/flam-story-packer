@@ -259,7 +259,8 @@ impl Flam {
                 progress(written, total);
             }
         }
-        remove_sidecars(folder)
+        remove_sidecars(folder)?;
+        remove_sidecar(folder)
     }
 
     /// AES-128-CBC sur les 512 premiers octets, complétés par des zéros si besoin.
