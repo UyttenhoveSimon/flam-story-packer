@@ -47,7 +47,7 @@ rm "$disk/filler"
 # Sans --flam : la détection automatique est testée aussi.
 "$flam" list | grep -qx "$official"
 "$flam" add "$work/Contes d'été"
-"$flam" list | grep -qF "Contes d'ete *"
+"$flam" list | grep -qF "Contes d'été *"
 story=$(find "$disk/str" -mindepth 1 -maxdepth 1 ! -name '._*')
 [ "$(find "$story/sf/000" -type f ! -name '._*' | wc -l)" -eq 5 ]
 [ "$(find "$story/rf/000" -type f ! -name '._*' | wc -l)" -eq 3 ]

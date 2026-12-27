@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::NoPadding};
 use anyhow::{Context, Result, bail, ensure};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::story::Rendered;
@@ -113,10 +114,19 @@ impl Flam {
         for list in LISTS {
             for id in self.read_list(list)? {
                 let info = fs::read(self.folder(&id).join("info")).unwrap_or_default();
-                let info = String::from_utf8_lossy(&info);
                 entries.push(Entry {
-                    title: info.lines().next().filter(|t| !t.is_empty()).unwrap_or(&id).to_owned(),
-                    ours: info.lines().last() == Some(AUTHOR),
+                    title: match str::from_utf8(&info) {
+                        Ok(info) => info.lines().next().filter(|t| !t.is_empty()).unwrap_or(&id).to_owned(),
+                        // Les histoires officielles récentes ont une fiche chiffrée.
+                        Err(_) => msg!(
+                            "Histoire officielle au titre chiffré ({})",
+                            "Official story with an encrypted title ({})",
+                            "Offizielle Geschichte mit verschlüsseltem Titel ({})",
+                            "Storia ufficiale con titolo cifrato ({})",
+                            &id[..id.len().min(8)]
+                        ),
+                    },
+                    ours: str::from_utf8(&info).is_ok_and(|info| info.lines().last() == Some(AUTHOR)),
                     id,
                 });
             }
@@ -212,7 +222,8 @@ impl Flam {
             }
             files.push((index.into(), self.encrypt(names.as_bytes())));
         }
-        let name = deunicode::deunicode(title);
+        // macOS décompose les accents des noms de fichiers ; la Flam attend des lettres composées.
+        let name: String = title.nfc().collect();
         files.extend([
             ("li".into(), self.encrypt(&story.links)),
             ("ni".into(), story.nodes.clone()),
@@ -299,7 +310,7 @@ impl Flam {
 
 /// Identifiant stable : le même titre redonne la même histoire.
 pub fn story_id(title: &str) -> String {
-    let name = format!("flam-story-packer:{}", title.trim());
+    let name = format!("flam-story-packer:{}", title.trim().nfc());
     Uuid::new_v5(&Uuid::NAMESPACE_URL, name.as_bytes()).to_string()
 }
 
@@ -352,12 +363,13 @@ mod tests {
     fn add_then_remove_leaves_other_stories_alone() {
         let device = fixture("2.1.0");
         let flam = Flam::open(Some(device.path())).unwrap();
-        flam.add("Été", &story(), |_, _| ()).unwrap();
+        // Accents décomposés, comme dans les noms de fichiers de macOS.
+        flam.add("E\u{301}te\u{301}", &story(), |_, _| ()).unwrap();
         assert!(flam.add("Été", &story(), |_, _| ()).is_err());
 
         let entries = flam.stories().unwrap();
         assert_eq!(entries.iter().map(|e| e.ours).collect::<Vec<_>>(), [false, true]);
-        assert_eq!(entries[1].title, "Ete");
+        assert_eq!(entries[1].title, "Été");
 
         let folder = flam.folder(&entries[1].id);
         assert_eq!(fs::read(folder.join("key")).unwrap(), b"00aabbccddeeff\0\0\0\0\0\0\0\0\0\x0000aabbcc");
@@ -376,6 +388,16 @@ mod tests {
         assert!(!folder.exists());
         let list = fs::read_to_string(device.path().join(LIBRARY).join("list")).unwrap();
         assert_eq!(list, format!("{OFFICIAL}\n"));
+    }
+
+    #[test]
+    fn encrypted_titles_are_labelled() {
+        let device = fixture("2.4.2");
+        let flam = Flam::open(Some(device.path())).unwrap();
+        fs::create_dir_all(flam.folder(OFFICIAL)).unwrap();
+        fs::write(flam.folder(OFFICIAL).join("info"), [0xff, 0xb9, 0x0a, 0x28]).unwrap();
+        let entries = flam.stories().unwrap();
+        assert!(entries[0].title.contains(&OFFICIAL[..8]) && !entries[0].ours);
     }
 
     #[test]
