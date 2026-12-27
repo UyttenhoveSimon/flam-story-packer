@@ -259,7 +259,7 @@ impl Flam {
                 progress(written, total);
             }
         }
-        Ok(())
+        remove_sidecars(folder)
     }
 
     /// AES-128-CBC sur les 512 premiers octets, complétés par des zéros si besoin.
@@ -302,6 +302,7 @@ impl Flam {
         }
         file.sync_all()?;
         fs::rename(&temporary, library.join(name))?;
+        remove_sidecar(&library.join(name))?;
         // La Flam reconstruit ce cache à partir des listes.
         match fs::remove_file(self.root.join(CACHE)) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
@@ -314,6 +315,33 @@ impl Flam {
 pub fn story_id(title: &str) -> String {
     let name = format!("flam-story-packer:{}", title.trim().nfc());
     Uuid::new_v5(&Uuid::NAMESPACE_URL, name.as_bytes()).to_string()
+}
+
+/// Retire les fichiers « ._* » que macOS crée à côté des nôtres sur un disque FAT.
+fn remove_sidecars(folder: &Path) -> Result<()> {
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("._")) {
+            continue;
+        }
+        if path.is_dir() {
+            remove_sidecars(&path)?;
+        }
+        remove_sidecar(&path)?;
+    }
+    Ok(())
+}
+
+fn remove_sidecar(path: &Path) -> Result<()> {
+    let mut name = std::ffi::OsString::from("._");
+    name.push(path.file_name().expect("chemin complet"));
+    match fs::remove_file(path.with_file_name(name)) {
+        Err(error) if cfg!(target_os = "macos") && error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 /// Inverse les octets de chaque mot de 32 bits.
