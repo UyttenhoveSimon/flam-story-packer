@@ -1,21 +1,20 @@
 //! Lecture et écriture sur la Flam, vue comme un disque USB.
 //!
-//! Format d'après Lunii.QT (GPL-3.0) : https://github.com/o-daneel/Lunii.QT
+//! Format d'après Lunii.QT, flam-player et Flam.RE (GPL-3.0) :
+//! https://github.com/o-daneel/Lunii.QT, https://github.com/scarlaty/flam-player,
+//! https://github.com/Yariminal/flam-re
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::NoPadding};
+use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::NoPadding};
 use anyhow::{Context, Result, bail, ensure};
-use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use crate::story::Rendered;
+use crate::pack::{Files, readable};
 use crate::{catalog, msg, system};
 
-/// Auteur inscrit dans nos histoires, pour ne jamais retirer celles des autres.
-const AUTHOR: &str = "flam-story-packer";
 /// Place toujours laissée libre : la Flam écrit aussi sur sa carte (cache, progression).
 const FREE_MARGIN: u64 = 50_000_000;
 const LIBRARY: &str = "etc/library";
@@ -103,8 +102,8 @@ impl Flam {
         );
         Ok(Self {
             root,
-            key: swap_words(&mdf[0x4E..0x5E]),
-            iv: swap_words(&mdf[0x5E..0x6E]),
+            key: mdf[0x4E..0x5E].try_into()?,
+            iv: mdf[0x5E..0x6E].try_into()?,
             authorization: [serial.as_bytes(), &[0; 10], &serial.as_bytes()[..8]].concat(),
         })
     }
@@ -113,27 +112,39 @@ impl Flam {
         let mut entries = Vec::new();
         for list in LISTS {
             for id in self.read_list(list)? {
-                let info = fs::read(self.folder(&id).join("info")).unwrap_or_default();
+                let title = self.title(&id);
                 entries.push(Entry {
-                    title: match str::from_utf8(&info) {
-                        Ok(info) => info.lines().next().filter(|t| !t.is_empty()).unwrap_or(&id).to_owned(),
-                        // Les histoires officielles récentes ont une fiche chiffrée.
-                        Err(_) => catalog::title(&id).unwrap_or_else(|| {
-                            msg!(
-                                "Histoire officielle au titre chiffré ({})",
-                                "Official story with an encrypted title ({})",
-                                "Offizielle Geschichte mit verschlüsseltem Titel ({})",
-                                "Storia ufficiale con titolo cifrato ({})",
-                                &id[..id.len().min(8)]
-                            )
-                        }),
-                    },
-                    ours: str::from_utf8(&info).is_ok_and(|info| info.lines().last() == Some(AUTHOR)),
+                    ours: title.as_ref().is_some_and(|title| story_id(title) == id),
+                    // Les histoires officielles récentes ont une fiche chiffrée.
+                    title: title.or_else(|| catalog::title(&id)).unwrap_or_else(|| {
+                        if !self.folder(&id).join("info").exists() {
+                            return id.clone();
+                        }
+                        msg!(
+                            "Histoire officielle au titre chiffré ({})",
+                            "Official story with an encrypted title ({})",
+                            "Offizielle Geschichte mit verschlüsseltem Titel ({})",
+                            "Storia ufficiale con titolo cifrato ({})",
+                            &id[..id.len().min(8)]
+                        )
+                    }),
                     id,
                 });
             }
         }
         Ok(entries)
+    }
+
+    /// Titre d'une histoire, si sa fiche est en clair ou écrite pour cette Flam.
+    fn title(&self, id: &str) -> Option<String> {
+        let mut info = fs::read(self.folder(id).join("info")).ok()?;
+        if str::from_utf8(&info).is_err() {
+            cbc::Decryptor::<aes::Aes128>::new(&self.key.into(), &self.iv.into())
+                .decrypt_padded::<NoPadding>(&mut info)
+                .ok()?;
+        }
+        let title = str::from_utf8(&info).ok()?.lines().next()?.trim_matches('\0');
+        (!title.is_empty()).then(|| title.to_owned())
     }
 
     pub fn check_absent(&self, title: &str) -> Result<()> {
@@ -152,13 +163,13 @@ impl Flam {
     }
 
     /// `progress` reçoit les octets copiés et le total.
-    pub fn add(&self, title: &str, story: &Rendered, progress: impl Fn(usize, usize)) -> Result<()> {
+    pub fn add(&self, title: &str, story: Files, progress: impl Fn(usize, usize)) -> Result<()> {
         self.check_absent(title)?;
         let id = story_id(title);
         let folder = self.folder(&id);
         // Reste éventuel d'une copie interrompue : absent des listes, donc à nous.
         remove_dir(&folder)?;
-        if let Err(error) = self.write_story(&folder, title, story, progress) {
+        if let Err(error) = self.write_story(&folder, story, progress) {
             let _ = remove_dir(&folder);
             return Err(error.context(msg!(
                 "copie interrompue, la bibliothèque de la Flam est inchangée",
@@ -184,9 +195,8 @@ impl Flam {
             )
         );
         let folder = self.folder(id);
-        let info = fs::read_to_string(folder.join("info")).unwrap_or_default();
         ensure!(
-            info.lines().last() == Some(AUTHOR),
+            self.title(id).is_some_and(|title| story_id(&title) == id),
             msg!(
                 "cette histoire n'a pas été ajoutée par cet outil",
                 "this story was not added by this tool",
@@ -208,31 +218,13 @@ impl Flam {
         system::eject(&self.root)
     }
 
-    fn write_story(
-        &self,
-        folder: &Path,
-        title: &str,
-        story: &Rendered,
-        progress: impl Fn(usize, usize),
-    ) -> Result<()> {
-        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-        for (index, kind, contents) in [("ri", "rf", &story.images), ("si", "sf", &story.sounds)] {
-            let mut names = String::new();
-            for (i, content) in contents.iter().enumerate() {
-                names += &format!("000\\{i:08X}");
-                files.push((format!("{kind}/000/{i:08X}"), self.encrypt(content)));
+    fn write_story(&self, folder: &Path, mut files: Files, progress: impl Fn(usize, usize)) -> Result<()> {
+        for (name, data) in &mut files {
+            if name == "info" || name.ends_with(".lsf") {
+                *data = self.encrypt(data);
             }
-            files.push((index.into(), self.encrypt(names.as_bytes())));
         }
-        // macOS décompose les accents des noms de fichiers ; la Flam attend des lettres composées.
-        let name: String = title.nfc().collect();
-        files.extend([
-            ("li".into(), self.encrypt(&story.links)),
-            ("ni".into(), story.nodes.clone()),
-            ("key".into(), self.authorization.clone()),
-            ("img/thumbnail.lif".into(), story.thumbnail.clone()),
-            ("info".into(), format!("{name}\n{name}\n0\n{name}\n{AUTHOR}").into_bytes()),
-        ]);
+        files.push(("key".into(), self.authorization.clone()));
 
         let total: usize = files.iter().map(|(_, data)| data.len()).sum();
         let free = fs4::available_space(&self.root)?;
@@ -263,15 +255,13 @@ impl Flam {
         remove_sidecar(folder)
     }
 
-    /// AES-128-CBC sur les 512 premiers octets, complétés par des zéros si besoin.
+    /// AES-128-CBC, complété par des zéros.
     fn encrypt(&self, data: &[u8]) -> Vec<u8> {
         let mut data = data.to_vec();
-        if data.len() < 512 {
-            data.resize(data.len().next_multiple_of(16), 0);
-        }
-        let length = data.len().min(512);
+        let length = data.len().next_multiple_of(16);
+        data.resize(length, 0);
         cbc::Encryptor::<aes::Aes128>::new(&self.key.into(), &self.iv.into())
-            .encrypt_padded::<NoPadding>(&mut data[..length], length)
+            .encrypt_padded::<NoPadding>(&mut data, length)
             .expect("longueur multiple de 16");
         data
     }
@@ -314,7 +304,7 @@ impl Flam {
 
 /// Identifiant stable : le même titre redonne la même histoire.
 pub fn story_id(title: &str) -> String {
-    let name = format!("flam-story-packer:{}", title.trim().nfc());
+    let name = format!("flam-story-packer:{}", readable(title));
     Uuid::new_v5(&Uuid::NAMESPACE_URL, name.as_bytes()).to_string()
 }
 
@@ -345,13 +335,6 @@ fn remove_sidecar(path: &Path) -> Result<()> {
     }
 }
 
-/// Inverse les octets de chaque mot de 32 bits.
-fn swap_words(bytes: &[u8]) -> [u8; 16] {
-    let mut out: [u8; 16] = bytes.try_into().expect("16 octets");
-    out.chunks_mut(4).for_each(<[u8]>::reverse);
-    out
-}
-
 fn remove_dir(path: &Path) -> Result<()> {
     match fs::remove_dir_all(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
@@ -362,7 +345,7 @@ fn remove_dir(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes::cipher::BlockModeDecrypt;
+    use crate::pack::tests::sample;
 
     const OFFICIAL: &str = "11111111-2222-4333-8444-555555555555";
 
@@ -380,23 +363,13 @@ mod tests {
         folder
     }
 
-    fn story() -> Rendered {
-        Rendered {
-            nodes: vec![1; 600],
-            links: vec![2; 12],
-            images: vec![vec![3; 100]],
-            sounds: vec![vec![4; 2000]],
-            thumbnail: vec![5; 10],
-        }
-    }
-
     #[test]
     fn add_then_remove_leaves_other_stories_alone() {
         let device = fixture("2.1.0");
         let flam = Flam::open(Some(device.path())).unwrap();
         // Accents décomposés, comme dans les noms de fichiers de macOS.
-        flam.add("E\u{301}te\u{301}", &story(), |_, _| ()).unwrap();
-        assert!(flam.add("Été", &story(), |_, _| ()).is_err());
+        flam.add("E\u{301}te\u{301}", sample(2, false).files(), |_, _| ()).unwrap();
+        assert!(flam.add("Été", sample(2, false).files(), |_, _| ()).is_err());
 
         let entries = flam.stories().unwrap();
         assert_eq!(entries.iter().map(|e| e.ours).collect::<Vec<_>>(), [false, true]);
@@ -404,14 +377,15 @@ mod tests {
 
         let folder = flam.folder(&entries[1].id);
         assert_eq!(fs::read(folder.join("key")).unwrap(), b"00aabbccddeeff\0\0\0\0\0\0\0\0\0\x0000aabbcc");
-        assert_eq!(fs::read(folder.join("ni")).unwrap(), vec![1; 600]);
-        let sound = fs::read(folder.join("sf/000/00000000")).unwrap();
-        assert_eq!((sound.len(), &sound[512..]), (2000, &[4; 1488][..]));
-        let mut names = fs::read(folder.join("si")).unwrap();
+        // Textes chiffrés en entier, sons et images en clair.
+        let mut info = fs::read(folder.join("info")).unwrap();
         cbc::Decryptor::<aes::Aes128>::new(&flam.key.into(), &flam.iv.into())
-            .decrypt_padded::<NoPadding>(&mut names)
+            .decrypt_padded::<NoPadding>(&mut info)
             .unwrap();
-        assert_eq!(names, b"000\\00000000\0\0\0\0");
+        assert_eq!(info, "Été\nÉté\n000000\nÉté\0\0\0\0\0\0\0\0".as_bytes());
+        assert_eq!(fs::read(folder.join("sounds/c1.mp3")).unwrap(), crate::audio::silence());
+        assert!(fs::read(folder.join("img/thumbnail.lif")).unwrap().starts_with(b"liff"));
+        assert!(str::from_utf8(&fs::read(folder.join("main.lsf")).unwrap()).is_err());
 
         assert!(flam.remove(OFFICIAL).is_err());
         assert!(flam.remove("../..").is_err());
@@ -435,11 +409,5 @@ mod tests {
     fn old_firmware_is_refused() {
         let device = fixture("1.4.0");
         assert!(Flam::open(Some(device.path())).err().unwrap().to_string().contains("2.x"));
-    }
-
-    #[test]
-    fn keys_are_read_word_by_word() {
-        let bytes: Vec<u8> = (0..16).collect();
-        assert_eq!(swap_words(&bytes)[..8], [3, 2, 1, 0, 7, 6, 5, 4]);
     }
 }

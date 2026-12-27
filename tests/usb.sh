@@ -50,8 +50,9 @@ rm "$disk/filler"
 "$flam" list | grep -qF "Contes d'été *"
 story=$(find "$disk/str" -mindepth 1 -maxdepth 1 ! -name '._*')
 [ -z "$(find "$disk/str" "$disk/etc/library" -name '._*')" ]
-[ "$(find "$story/sf/000" -type f ! -name '._*' | wc -l)" -eq 5 ]
-[ "$(find "$story/rf/000" -type f ! -name '._*' | wc -l)" -eq 3 ]
+[ "$(find "$story/sounds" -name '*.mp3' | wc -l)" -eq 5 ]
+[ "$(find "$story/sounds" -name '*.mp3map' | wc -l)" -eq 5 ]
+[ -s "$story/main.lsf" ] && [ -s "$story/script/story.lsf" ]
 "$flam" add "$work/Contes d'été" 2> /dev/null && { echo "doublon accepté"; exit 1; }
 "$flam" remove "Contes d'été"
 [ ! -e "$story" ]

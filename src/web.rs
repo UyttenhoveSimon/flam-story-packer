@@ -255,7 +255,7 @@ impl App {
         thread::spawn(move || {
             let copy = || {
                 let rendered = story.render()?;
-                flam.add(&story.title, &rendered, |done, total| {
+                flam.add(&story.title, rendered, |done, total| {
                     let message = msg!(
                         "Copie de « {} »…",
                         "Copying “{}”…",

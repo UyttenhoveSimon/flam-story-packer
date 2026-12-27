@@ -2,6 +2,7 @@ mod audio;
 mod catalog;
 mod flam;
 mod lang;
+mod pack;
 mod screen;
 mod story;
 mod system;
@@ -83,7 +84,7 @@ fn main() -> Result<()> {
                 let flam = open()?;
                 flam.check_absent(&story.title)?;
                 println!("{}", msg!("Conversion…", "Converting…", "Konvertierung…", "Conversione…"));
-                flam.add(&story.title, &story.render()?, |done, total| {
+                flam.add(&story.title, story.render()?, |done, total| {
                     print!("\r{:.1} / {:.1} MB", done as f64 / 1e6, total as f64 / 1e6);
                     let _ = std::io::stdout().flush();
                 })?;

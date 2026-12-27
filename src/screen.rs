@@ -1,4 +1,4 @@
-//! Images de la Flam : écrans en niveaux de gris (BMP RLE4) et vignette couleur (LIFF).
+//! Images de la Flam, au format LIFF.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -9,24 +9,23 @@ use anyhow::{Context, Result, ensure};
 use crate::audio::run;
 use crate::msg;
 
-pub const WIDTH: usize = 320;
-pub const HEIGHT: usize = 240;
-const THUMBNAIL: usize = 104;
+/// Zone visible sous le bandeau de la Flam.
+const SCREEN: (usize, usize) = (320, 212);
+const THUMBNAIL: (usize, usize) = (104, 136);
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSans-Bold.ttf");
 
-/// Écran et vignette de couverture, depuis une image ou à défaut le titre.
-pub fn cover(image: Option<&Path>, title: &str) -> Result<(Vec<u8>, Vec<u8>)> {
-    let Some(image) = image else {
-        let thumbnail = draw_text(title, THUMBNAIL, THUMBNAIL)?;
-        let rgb565 = thumbnail.iter().flat_map(|&gray| {
-            let gray = u16::from(gray);
-            ((gray >> 3 << 11) | (gray >> 2 << 5) | (gray >> 3)).to_le_bytes()
-        });
-        return Ok((title_screen(title)?, liff(&rgb565.collect::<Vec<_>>())));
+pub struct Cover {
+    pub screen: Vec<u8>,
+    pub thumbnail: Vec<u8>,
+}
+
+/// Images de couverture, depuis une image ou à défaut le titre.
+pub fn cover(image: Option<&Path>, title: &str) -> Result<Cover> {
+    let draw = |size| match image {
+        Some(image) => Ok(liff(&scale(image, size)?, size)),
+        None => text_image(title, size),
     };
-    let screen = scale(image, WIDTH, HEIGHT, "gray")?;
-    let thumbnail = scale(image, THUMBNAIL, THUMBNAIL, "rgb565le")?;
-    Ok((bmp(&screen), liff(&thumbnail)))
+    Ok(Cover { screen: draw(SCREEN)?, thumbnail: draw(THUMBNAIL)? })
 }
 
 /// Pochette pour l'interface web.
@@ -50,24 +49,32 @@ pub fn preview(image: &Path) -> Result<Vec<u8>> {
 }
 
 pub fn title_screen(title: &str) -> Result<Vec<u8>> {
-    Ok(bmp(&draw_text(title, WIDTH, HEIGHT)?))
+    text_image(title, SCREEN)
 }
 
-/// Pixels bruts de l'image entière, centrée sur fond noir.
-fn scale(image: &Path, width: usize, height: usize, format: &str) -> Result<Vec<u8>> {
+fn text_image(text: &str, size: (usize, usize)) -> Result<Vec<u8>> {
+    let gray = draw_text(text, size.0, size.1)?;
+    let rgb565 = |gray: &u8| {
+        let gray = u16::from(*gray);
+        (gray >> 3 << 11) | (gray >> 2 << 5) | (gray >> 3)
+    };
+    Ok(liff(&gray.iter().map(rgb565).collect::<Vec<_>>(), size))
+}
+
+/// Pixels RGB565 de l'image entière, centrée sur fond noir.
+fn scale(image: &Path, (width, height): (usize, usize)) -> Result<Vec<u16>> {
     let filter = format!(
         "scale={width}:{height}:force_original_aspect_ratio=decrease,\
          pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
     );
     let before = ["-nostdin", "-v", "error", "-i"].map(OsStr::new);
     let after =
-        ["-map", "0:v:0", "-frames:v", "1", "-vf", &filter, "-pix_fmt", format, "-f", "rawvideo", "-"];
+        ["-map", "0:v:0", "-frames:v", "1", "-vf", &filter, "-pix_fmt", "rgb565le", "-f", "rawvideo", "-"];
     let pixels = run("ffmpeg", before.into_iter().chain([image.as_os_str()]).chain(after.map(OsStr::new)))
         .with_context(|| image.display().to_string())?
         .stdout;
-    let depth = if format == "gray" { 1 } else { 2 };
     ensure!(
-        pixels.len() == width * height * depth,
+        pixels.len() == width * height * 2,
         msg!(
             "image illisible : {}",
             "unreadable image: {}",
@@ -76,7 +83,7 @@ fn scale(image: &Path, width: usize, height: usize, format: &str) -> Result<Vec<
             image.display()
         )
     );
-    Ok(pixels)
+    Ok(pixels.chunks(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect())
 }
 
 /// Texte blanc centré sur fond noir, aussi grand que possible.
@@ -134,70 +141,96 @@ fn wrap(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> Vec<(String, f3
     lines
 }
 
-/// BMP 4 bits compressé en RLE, lignes de bas en haut.
-fn bmp(gray: &[u8]) -> Vec<u8> {
-    let mut data = Vec::new();
-    for (index, row) in gray.chunks(WIDTH).rev().enumerate() {
-        if index > 0 {
-            data.extend([0, 0]);
-        }
-        for run in row.chunk_by(|a, b| a >> 4 == b >> 4) {
-            for part in run.chunks(255) {
-                data.extend([part.len() as u8, (part[0] >> 4) * 0x11]);
-            }
-        }
-    }
-    data.extend([0, 1]);
+/// Image LIFF opaque.
+fn liff(pixels: &[u16], (width, height): (usize, usize)) -> Vec<u8> {
+    let mut file = b"liff".to_vec();
+    file.extend((width as u32).to_be_bytes());
+    file.extend((height as u32).to_be_bytes());
+    file.push(0xA2);
 
-    let offset = 14 + 40 + 16 * 4;
-    let mut file = b"BM".to_vec();
-    for value in [(offset + data.len()) as u32, 0, offset as u32, 40, WIDTH as u32, HEIGHT as u32] {
-        file.extend(value.to_le_bytes());
-    }
-    file.extend([1, 0, 4, 0]); // 1 plan, 4 bits par pixel
-    for value in [2, data.len() as u32, 0, 0, 16, 0] {
-        file.extend(value.to_le_bytes());
-    }
-    for level in 0..16u32 {
-        let gray = (level * 255 / 16) as u8;
-        file.extend([gray, gray, gray, 0]);
-    }
-    file.extend(data);
-    file
-}
-
-fn liff(rgb565: &[u8]) -> Vec<u8> {
-    let side = (THUMBNAIL as u32).to_be_bytes();
-    let mut file = [b"liff", &side[..], &side[..], &[0xA2]].concat();
-    for pixel in rgb565.chunks(2) {
-        file.extend([0xFE, pixel[0], pixel[1]]);
+    let hash = |c: u16| usize::from((c >> 11) * 7 + (c >> 5 & 63) * 5 + (c & 31) * 3) & 63;
+    let mut cache = [None; 64];
+    let mut current = None;
+    for run in pixels.chunk_by(|a, b| a == b) {
+        let color = run[0];
+        let [low, high] = color.to_le_bytes();
+        match current {
+            // Le premier pixel fixe aussi l'opacité.
+            None => file.extend([0xFF, low, high, 0xFF]),
+            Some(_) if cache[hash(color)] == Some(color) => file.push(hash(color) as u8),
+            Some(previous) => match small_change(previous, color) {
+                Some(code) => file.push(code),
+                None => file.extend([0xFE, low, high]),
+            },
+        }
+        cache[hash(color)] = Some(color);
+        current = Some(color);
+        // Au-delà de 62 répétitions, l'octet se confondrait avec 0xFE et 0xFF.
+        file.extend(run[1..].chunks(62).map(|part| 0xC0 | (part.len() - 1) as u8));
     }
     file.extend([0, 0, 0, 0, 0, 0, 0, 1]);
     file
+}
+
+/// Un octet suffit quand chaque composante varie de -2 à +1.
+fn small_change(from: u16, to: u16) -> Option<u8> {
+    let step = |shift: u16, mask: u16| {
+        let change = (to >> shift & mask) as i16 - (from >> shift & mask) as i16;
+        (-2..=1).contains(&change).then_some((change + 2) as u8)
+    };
+    Some(0x40 | step(0, 31)? << 4 | step(5, 63)? << 2 | step(11, 31)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// ffmpeg relit nos écrans : le BMP est valide et dans le bon sens.
+    /// Décodeur écrit d'après la description du format.
+    fn decode(file: &[u8]) -> (Vec<u16>, u8) {
+        let (mut pixels, mut cache) = (Vec::new(), [0u16; 64]);
+        let (mut color, mut alpha) = (0u16, 0);
+        let mut data = file[13..file.len() - 8].iter().copied();
+        while let Some(code) = data.next() {
+            let mut count = 1;
+            match code {
+                0xFE | 0xFF => {
+                    color = u16::from_le_bytes([data.next().unwrap(), data.next().unwrap()]);
+                    if code == 0xFF {
+                        alpha = data.next().unwrap();
+                    }
+                }
+                0xC0.. => count = (code & 63) + 1,
+                0x40..0x80 => {
+                    let (b, g, r) = (code >> 4 & 3, code >> 2 & 3, code & 3);
+                    let add = |shift: u16, mask: u16, d: u8| {
+                        (((color >> shift & mask) + u16::from(d) + mask - 1) & mask) << shift
+                    };
+                    color = add(0, 31, b) | add(5, 63, g) | add(11, 31, r);
+                }
+                0x80..0xC0 => panic!("code jamais écrit"),
+                _ => color = cache[usize::from(code)],
+            }
+            cache[usize::from((color >> 11) * 7 + (color >> 5 & 63) * 5 + (color & 31) * 3) & 63] = color;
+            pixels.extend(std::iter::repeat_n(color, count.into()));
+        }
+        (pixels, alpha)
+    }
+
     #[test]
-    fn bmp_is_readable_and_upright() {
-        let mut gray = vec![0u8; WIDTH * HEIGHT];
-        gray[..WIDTH * 20].fill(255);
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("ecran.bmp");
-        std::fs::write(&path, bmp(&gray)).unwrap();
-        let pixels = scale(&path, WIDTH, HEIGHT, "gray").unwrap();
-        assert!(pixels[WIDTH * 5] > 200);
-        assert!(pixels[WIDTH * 200] < 20);
+    fn images_decode_to_the_same_pixels() {
+        let mut pixels: Vec<u16> = (0..60_000u32).map(|i| (i * i / 7) as u16).collect();
+        pixels.extend((0..5_000).map(|i| 0x8410 + (i % 3) * 0x0841));
+        pixels.extend([0x1234; 200]);
+        let size = (pixels.len(), 1);
+        assert_eq!(decode(&liff(&pixels, size)), (pixels, 0xFF));
     }
 
     #[test]
     fn long_titles_fit() {
         let title = "Les extraordinaires aventures du petit loup qui ne voulait jamais dormir";
-        let pixels = draw_text(title, WIDTH, HEIGHT).unwrap();
+        let (width, height) = SCREEN;
+        let pixels = draw_text(title, width, height).unwrap();
         assert!(pixels.contains(&255));
-        assert!(pixels.chunks(WIDTH).all(|row| row[0] == 0 && row[WIDTH - 1] == 0));
+        assert!(pixels.chunks(width).all(|row| row[0] == 0 && row[width - 1] == 0));
     }
 }

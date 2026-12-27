@@ -10,7 +10,9 @@ use serde_json::Value;
 use crate::lang::Lang;
 use crate::{msg, system};
 
-const MP3: [&str; 18] = [
+/// Mêmes réglages que les histoires qui se lisent sur le firmware 2.4.2 : débit constant,
+/// avec les en-têtes ID3 et « Info » que ffmpeg écrit par défaut.
+const MP3: [&str; 14] = [
     "-map",
     "0:a:0",
     "-map_metadata",
@@ -19,16 +21,12 @@ const MP3: [&str; 18] = [
     "1",
     "-ar",
     "44100",
-    "-q:a",
-    "5",
-    "-write_xing",
-    "0",
-    "-id3v2_version",
-    "0",
-    "-f",
-    "mp3",
+    "-b:a",
+    "128k",
     "-c:a",
     "libmp3lame",
+    "-f",
+    "mp3",
 ];
 
 pub struct Source {
@@ -158,14 +156,18 @@ pub fn silences(path: &Path) -> Result<Vec<f64>> {
         .collect())
 }
 
-/// Convertit un extrait en MP3 mono 44,1 kHz sans tags, le format lu par la Flam.
+/// Convertit un extrait en MP3 mono 44,1 kHz, le format lu par la Flam.
 pub fn encode(path: &Path, start: f64, end: f64) -> Result<Vec<u8>> {
     let (start, length) = (start.to_string(), (end - start).to_string());
+    // L'en-tête « Info » est complété à la fin : il faut un vrai fichier, pas un tube.
+    let folder = tempfile::tempdir()?;
+    let output = folder.path().join("piste.mp3");
     let before = ["-nostdin", "-v", "error", "-ss", &start, "-t", &length, "-i"].map(OsStr::new);
     let args = before.into_iter().chain([path.as_os_str()]).chain(MP3.map(OsStr::new));
-    let mp3 =
-        run("ffmpeg", args.chain([OsStr::new("-")])).with_context(|| path.display().to_string())?.stdout;
-    if mp3.is_empty() {
+    run("ffmpeg", args.chain([output.as_os_str()])).with_context(|| path.display().to_string())?;
+    let mp3 = std::fs::read(output)?;
+    // Sans aucune trame, la table n'a que son en-tête, à zéro.
+    if seek_table(&mp3)[..4] == [0; 4] {
         bail!(msg!(
             "{} : extrait vide",
             "{}: empty extract",
@@ -188,4 +190,63 @@ pub fn speak(text: &str, lang: Lang) -> Result<Vec<u8>> {
         "lettura del titolo ad alta voce"
     ))?;
     encode(&speech, 0.0, 3600.0)
+}
+
+/// Table des positions, seconde par seconde, que la Flam lit à côté de chaque MP3.
+///
+/// Les durées sont en 1/88200 s. Ne lit que nos MP3 : MPEG-1 couche III à 44,1 kHz.
+pub fn seek_table(mp3: &[u8]) -> Vec<u8> {
+    const SECOND: usize = 88_200;
+    const FRAME: usize = 2304;
+    const KBPS: [usize; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+
+    let start = match mp3 {
+        [b'I', b'D', b'3', _, _, _, size @ ..] if size.len() >= 4 => {
+            10 + size[..4].iter().fold(0, |total, byte| total << 7 | usize::from(*byte))
+        }
+        _ => 0,
+    };
+    let mut frames = Vec::new();
+    let mut at = start;
+    while let Some(&[0xFF, 0xFA | 0xFB, format, _]) = mp3.get(at..at + 4) {
+        let Some(kbps @ 1..) = KBPS.get(usize::from(format >> 4)) else { break };
+        frames.push(at);
+        at += 144_000 * kbps / 44_100 + usize::from(format >> 1 & 1);
+    }
+    // Silence ajouté par l'encodeur, mesuré par mp3map-tool sur les fichiers officiels.
+    let delay = if frames.len() > 100 { 17 } else { 11 };
+    let length = frames.len().saturating_sub(delay) * FRAME;
+
+    let mut table = vec![length, start, 0];
+    for second in 1..=length / SECOND {
+        let frame = (second * SECOND).div_ceil(FRAME);
+        table.extend([frames[frame], frame * FRAME]);
+    }
+    table.into_iter().flat_map(|value| (value as u32).to_le_bytes()).collect()
+}
+
+/// Un peu plus d'une demi-seconde de silence.
+#[cfg(test)]
+pub fn silence() -> Vec<u8> {
+    let mut frame = vec![0; 417];
+    frame[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0]);
+    frame.repeat(24)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seek_table_points_to_frames() {
+        let mut mp3 = b"ID3\x04\0\0\0\0\0\x22".to_vec();
+        mp3.resize(44, 0);
+        mp3.extend(silence().repeat(10));
+        let table: Vec<u32> =
+            seek_table(&mp3).chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        // 240 trames, moins 17 : 5,8 s.
+        assert_eq!(table[..3], [223 * 2304, 44, 0]);
+        assert_eq!(table.len(), 3 + 2 * 5);
+        assert_eq!(table[3..5], [44 + 39 * 417, 39 * 2304]);
+    }
 }

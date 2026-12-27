@@ -10,6 +10,7 @@ use anyhow::{Result, ensure};
 
 use crate::audio::{self, Source};
 use crate::lang::Lang;
+use crate::pack::{Chapter, Files, Pack};
 use crate::{msg, screen};
 
 const AUDIO: [&str; 15] = [
@@ -40,15 +41,6 @@ pub struct Story {
     split: bool,
     /// Langue de la voix et des titres générés.
     lang: Lang,
-}
-
-/// Contenu d'une histoire, avant chiffrement pour une Flam donnée.
-pub struct Rendered {
-    pub nodes: Vec<u8>,
-    pub links: Vec<u8>,
-    pub images: Vec<Vec<u8>>,
-    pub sounds: Vec<Vec<u8>>,
-    pub thumbnail: Vec<u8>,
 }
 
 impl Story {
@@ -110,22 +102,18 @@ impl Story {
         Ok(Self { title, tracks, cover, chain, split, lang })
     }
 
-    pub fn render(&self) -> Result<Rendered> {
-        let (cover, thumbnail) = screen::cover(self.cover.as_deref(), &self.title)?;
+    /// Fichiers de l'histoire, avant chiffrement pour une Flam donnée.
+    pub fn render(&self) -> Result<Files> {
         let mut tracks = self.tracks.clone();
         if self.split {
             // Décoder tout le fichier est long : on ne le fait qu'au moment d'ajouter.
             let path = &tracks[0].path;
             tracks = split_track(path, tracks[tracks.len() - 1].end, &audio::silences(path)?, self.lang);
         }
-        let (nodes, links) = graph(tracks.len(), self.chain);
-
-        // Même ordre que les nœuds : couverture, puis (menu, lecture) par piste.
-        let mut images = vec![cover];
+        let menu = tracks.len() > 1;
         let mut jobs = vec![Job::Speak(&self.title)];
         for track in &tracks {
-            if tracks.len() > 1 {
-                images.push(screen::title_screen(&track.title)?);
+            if menu {
                 jobs.push(Job::Speak(&track.title));
             }
             jobs.push(Job::Encode(track));
@@ -134,8 +122,24 @@ impl Story {
             Job::Speak(text) => audio::speak(text, self.lang),
             Job::Encode(track) => audio::encode(&track.path, track.start, track.end),
         });
-        let sounds = sounds.into_iter().collect::<Result<_>>()?;
-        Ok(Rendered { nodes, links, images, sounds, thumbnail })
+        let mut sounds = sounds.into_iter().collect::<Result<Vec<_>>>()?.into_iter();
+        let mut next = || sounds.next().expect("un son par tâche");
+        let spoken_title = next();
+        let mut chapters = Vec::new();
+        for track in &tracks {
+            chapters.push(Chapter {
+                menu: if menu { Some((next(), screen::title_screen(&track.title)?)) } else { None },
+                sound: next(),
+            });
+        }
+        let pack = Pack {
+            title: self.title.clone(),
+            chain: self.chain,
+            cover: screen::cover(self.cover.as_deref(), &self.title)?,
+            spoken_title,
+            chapters,
+        };
+        Ok(pack.files())
     }
 
     pub fn track_count(&self) -> usize {
@@ -182,60 +186,6 @@ pub fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) ->
     results.sort_by_key(|(index, _)| *index);
     results.into_iter().map(|(_, result)| result).collect()
 }
-
-/// Fichiers « ni » (nœuds) et « li » (destinations) de l'histoire.
-///
-/// Couverture → menu à la molette → lecture. Une piste seule se lance depuis la couverture.
-fn graph(count: usize, chain: bool) -> (Vec<u8>, Vec<u8>) {
-    const NONE: [i32; 3] = [-1; 3];
-    let single = count == 1;
-    let n = count as i32;
-    // Une transition vise une liste de « li » : (position, taille, choix dans la liste).
-    let start = [0, 1, 0];
-    let menu = |i: i32| [1, n, i];
-    let play = |i: i32| if single { [1, 1, 0] } else { [1 + n, n, i] };
-
-    let mut links = vec![0];
-    if !single {
-        links.extend((0..n).map(|i| 1 + 2 * i));
-    }
-    links.extend((0..n).map(|i| if single { 1 } else { 2 + 2 * i }));
-
-    // (image, ok, accueil, molette, lecture)
-    // Sur la couverture, la molette passe aux autres histoires de la Flam.
-    let mut nodes = vec![(0, if single { play(0) } else { menu(0) }, NONE, true, false)];
-    for i in 0..n {
-        if single {
-            nodes.push((-1, start, start, false, true));
-        } else {
-            let after = if chain && i + 1 < n { play(i + 1) } else { menu((i + 1) % n) };
-            nodes.push((i + 1, play(i), NONE, true, false));
-            nodes.push((-1, after, menu(i), false, true));
-        }
-    }
-
-    let images = if single { 1 } else { 1 + count };
-    let mut ni = [1u16.to_le_bytes(), 1u16.to_le_bytes()].concat();
-    for value in [NI_HEADER, NODE, nodes.len(), images, nodes.len()] {
-        ni.extend((value as u32).to_le_bytes());
-    }
-    ni.push(1);
-    ni.resize(NI_HEADER, 0);
-    for (sound, (image, ok, home, wheel, playing)) in nodes.into_iter().enumerate() {
-        for value in [image, sound as i32].into_iter().chain(ok).chain(home) {
-            ni.extend(value.to_le_bytes());
-        }
-        // molette, ok, accueil, pause, lecture automatique, réservé
-        for flag in [wheel, !playing, sound > 0, playing, playing, false] {
-            ni.extend(u16::from(flag).to_le_bytes());
-        }
-    }
-    let mut li: Vec<u8> = links.into_iter().flat_map(i32::to_le_bytes).collect();
-    li.resize(li.len().max(8), 0);
-    (ni, li)
-}
-const NI_HEADER: usize = 512;
-const NODE: usize = 44;
 
 fn make_tracks(mut sources: Vec<Source>, lang: Lang) -> Vec<Track> {
     if sources.len() == 1 && sources[0].chapters.len() > 1 {
@@ -351,42 +301,6 @@ fn natural_key(path: &Path) -> String {
 mod tests {
     use super::*;
 
-    /// Relit un nœud : (image, son, cible ok, cible accueil, drapeaux).
-    fn node(ni: &[u8], li: &[u8], index: usize) -> (i32, i32, i32, i32, Vec<u8>) {
-        let raw = &ni[NI_HEADER + index * NODE..][..NODE];
-        let int = |b: &[u8], i: usize| i32::from_le_bytes(b[i * 4..][..4].try_into().unwrap());
-        let target = |at: usize| match int(raw, at) {
-            -1 => -1,
-            list => {
-                assert!(int(raw, at + 2) < int(raw, at + 1));
-                int(li, (list + int(raw, at + 2)) as usize)
-            }
-        };
-        let flags = raw[32..].chunks(2).map(|c| c[0]).collect();
-        (int(raw, 0), int(raw, 1), target(2), target(5), flags)
-    }
-
-    #[test]
-    fn menu_leads_to_each_track_then_the_next() {
-        let (ni, li) = graph(2, false);
-        assert_eq!(ni.len(), NI_HEADER + 5 * NODE);
-        assert_eq!(node(&ni, &li, 0), (0, 0, 1, -1, vec![1, 1, 0, 0, 0, 0]));
-        assert_eq!(node(&ni, &li, 1), (1, 1, 2, -1, vec![1, 1, 1, 0, 0, 0]));
-        assert_eq!(node(&ni, &li, 2), (-1, 2, 3, 1, vec![0, 0, 1, 1, 1, 0]));
-        assert_eq!(node(&ni, &li, 3), (2, 3, 4, -1, vec![1, 1, 1, 0, 0, 0]));
-        assert_eq!(node(&ni, &li, 4), (-1, 4, 1, 3, vec![0, 0, 1, 1, 1, 0]));
-    }
-
-    #[test]
-    fn chained_and_single_tracks() {
-        let (ni, li) = graph(2, true);
-        assert_eq!(node(&ni, &li, 2).2, 4);
-        assert_eq!(node(&ni, &li, 4).2, 1);
-        let (ni, li) = graph(1, true);
-        assert_eq!(node(&ni, &li, 0).2, 1);
-        assert_eq!(node(&ni, &li, 1).2, 0);
-    }
-
     #[test]
     fn cuts_on_nearby_silences() {
         assert_eq!(cut_points(1200.0, &[100.0, 590.0, 900.0]), [590.0]);
@@ -415,10 +329,15 @@ mod tests {
         let story = Story::from_path(folder.path(), Some("Contes".into()), false, Lang::Fr).unwrap();
         assert_eq!(story.tracks[0].title, "L'été $(x) & “co”");
         let rendered = story.render().unwrap();
-        assert_eq!((rendered.images.len(), rendered.sounds.len()), (3, 5));
-        for sound in rendered.sounds {
-            assert_eq!((sound[0], sound[1] & 0xE0), (0xFF, 0xE0), "pas un MP3");
+        let sounds: Vec<_> = rendered.iter().filter(|(path, _)| path.ends_with(".mp3")).collect();
+        // Titre de l'histoire, puis un titre et une piste par fichier.
+        assert_eq!(sounds.len(), 5);
+        for (path, sound) in sounds {
+            assert!(sound.starts_with(b"ID3"), "{path} n'est pas un MP3");
             assert!(sound.len() > 2000);
         }
+        let (_, table) = rendered.iter().find(|(path, _)| path == "sounds/c1.mp3map").unwrap();
+        let length = u32::from_le_bytes(table[..4].try_into().unwrap());
+        assert!((1.7..2.1).contains(&(f64::from(length) / 88_200.0)), "{length}");
     }
 }
